@@ -41,3 +41,19 @@ test('rejects a workflow without setup-node', () => {
   });
   assert.deepEqual(errors, ['rust.yml: missing actions/setup-node']);
 });
+
+test('reads a setup-node step pinned to a commit SHA', () => {
+  // A pinned action carries its version in a trailing comment. Before this was
+  // matched, every SHA-pinned workflow looked as though it had no setup-node
+  // step, so this check called them missing instead of checking their version.
+  const pinned = workflow.replace(
+    'actions/setup-node@v4',
+    'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4',
+  );
+  assert.deepEqual(validateNodeVersions('22\n', packageJson, { 'pinned.yml': pinned }), []);
+
+  const wrong = pinned.replace("node-version: '22'", 'node-version: "20"');
+  const errors = validateNodeVersions('22\n', packageJson, { 'pinned.yml': wrong });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /pinned\.yml.*found "20"/);
+});
