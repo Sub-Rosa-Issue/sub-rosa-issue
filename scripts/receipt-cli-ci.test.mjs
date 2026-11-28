@@ -22,6 +22,14 @@ test("receipt CLI CI runs receipt-cli:test and receipt-cli:typecheck as blocking
   assert.doesNotMatch(job, /\bcontinue-on-error\s*:/, "checks must block on failure");
   assert.match(job, /^        run: pnpm install --frozen-lockfile --ignore-scripts$/m);
 
+  /* Every action is pinned to a full commit SHA: a moving tag is a third party
+     who can change what this job runs after it was reviewed. */
+  const uses = job.match(/^\s*- uses: .*$/gm) ?? [];
+  assert.ok(uses.length > 0, "job must use actions");
+  for (const step of uses) {
+    assert.match(step, /@[0-9a-f]{40}\b/, `action must be pinned to a commit SHA: ${step.trim()}`);
+  }
+
   let previousStep = -1;
   for (const script of ["receipt-cli:test", "receipt-cli:typecheck"]) {
     assert.ok(scripts[script], `root script ${script} must exist`);

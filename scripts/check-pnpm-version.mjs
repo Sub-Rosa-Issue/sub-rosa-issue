@@ -46,7 +46,10 @@ export function findWorkflowPnpmVersions(
   for (const name of listDir(workflowDir)) {
     if (!/\.ya?ml$/.test(name)) continue;
     const text = readFile(join(workflowDir, name));
-    const stepPattern = /uses:\s*pnpm\/action-setup@v\d+[\s\S]{0,120}?version:\s*["']?([^"'\s]+)["']?/g;
+    /* `@vN` or a 40-hex pin: a SHA-pinned step was skipped silently, which is
+       how three workflows dropped out of this check. */
+    const stepPattern =
+      /uses:\s*pnpm\/action-setup@(?:v\d+|[0-9a-f]{40})[\s\S]{0,120}?version:\s*["']?([^"'\s]+)["']?/g;
     for (const match of text.matchAll(stepPattern)) {
       results.push({ file: name, version: match[1] });
     }

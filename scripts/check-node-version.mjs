@@ -24,7 +24,12 @@ export function validateNodeVersions(versionFile, packageJsonText, workflows) {
     const lines = content.split(/\r?\n/);
     let setupCount = 0;
     for (let i = 0; i < lines.length; i++) {
-      const step = lines[i].match(/^(\s*)-\s+uses:\s*actions\/setup-node@v\d+\s*$/);
+      /* A pinned action is `@<40 hex>` with the version in a trailing comment.
+         Matching only `@vN` made every SHA-pinned workflow look as though it
+         had no setup-node step at all, so this check reported them missing. */
+      const step = lines[i].match(
+        /^(\s*)-\s+uses:\s*actions\/setup-node@(?:v\d+|[0-9a-f]{40})\s*(?:#.*)?$/,
+      );
       if (!step) continue;
       setupCount++;
       let versionInStep;
