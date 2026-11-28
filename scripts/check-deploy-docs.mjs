@@ -164,9 +164,9 @@ function main() {
   diagnostics.info("docs-deploy-md-env-references", "docs/DEPLOY.md -> env references");
   diagnostics.info("progress", "-".repeat(60));
   for (const v of envVars) {
-    const isVite = v.startsWith("VITE_");
-    const where = isVite ? "apps/web/.env.example" : "root .env.example";
-    const ok = isVite ? webAllowed.has(v) : rootAllowed.has(v);
+    const isWeb = v.startsWith("VITE_") || v === "WEB_BUILD_SOURCEMAP";
+    const where = isWeb ? "apps/web/.env.example" : "root .env.example";
+    const ok = isWeb ? webAllowed.has(v) : rootAllowed.has(v);
     const tag = ok ? "PASS" : "FAIL";
     diagnostics.info("progress-2", `  [${tag}]  ${v}` + (ok ? "" : `  (missing in ${where})`));
     if (!ok) failures.push({ kind: "env", name: v, where });
