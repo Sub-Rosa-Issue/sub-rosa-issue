@@ -11,6 +11,9 @@ export const WOFF2_MAGIC = Buffer.from([0x77, 0x4f, 0x46, 0x32]); // "wOF2"
 /**
  * Reads ONLY the first 4 bytes of a font file and checks its magic bytes.
  * The file is never executed or evaluated.
+ *
+ * NOTE: This 4-byte check provides format validation. It does not replace
+ * provenance and content review of binary asset changes.
  */
 export function verifyFontMagicBytes(filePath) {
   let fd;

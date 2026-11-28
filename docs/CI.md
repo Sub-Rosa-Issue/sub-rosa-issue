@@ -228,3 +228,21 @@ pnpm ci:rust-toolchain:check
 
 Checker source: `scripts/check-rust-toolchain.mjs` (tests in
 `scripts/check-rust-toolchain.test.mjs`).
+
+## Font asset format verification
+
+The `Font assets check` workflow (`.github/workflows/font-assets.yml`) verifies
+that committed `.woff` and `.woff2` font files begin with their standard 4-byte
+magic numbers (`wOFF` for WOFF and `wOF2` for WOFF2) without executing or parsing
+the binary payload:
+
+```bash
+pnpm fonts:test    # unit tests for the font magic bytes checker
+pnpm fonts:check   # verifies magic bytes of all committed .woff/.woff2 assets
+```
+
+> [!IMPORTANT]
+> The four-byte font test is useful format validation. It does **not** replace
+> provenance and content review of binary asset changes. Any change to binary or
+> font assets requires explicit provenance review and maintainer approval.
+
