@@ -75,6 +75,26 @@ The `TypeScript coverage` workflow runs `pnpm time:guard:test` followed by
 first-party code calls the clock or timer globals outside `@sub-rosa/time`.
 Both commands are blocking CI steps and can be run locally from the root.
 
+## Repository guards workflow
+
+The root lockfile policy and the editor auto-run task guard are two separate
+blocking jobs in `.github/workflows/repo-guards.yml`, one job per policy. A
+failure names the rule that broke, and either job can be required in branch
+protection without the other. Neither job uses `continue-on-error`.
+
+Every action in that workflow is pinned to a full commit SHA
+(`actions/checkout`, `pnpm/action-setup`, `actions/setup-node`), with the
+release named in a trailing comment, instead of being left on a floating `v4`
+tag. A tag can be moved to new code after review; a SHA cannot. The workflow
+run therefore executes the commit that was reviewed, and bumping a pin is a
+reviewed diff that shows which third-party code the next run will execute.
+
+No step in either job executes anything the checkout asks for. Both guards are
+Node-only: they run two read-only git commands (`git rev-parse --show-toplevel`
+and `git ls-files -z`), read the files they audit with the filesystem API and
+import no workspace package. Neither job installs dependencies, so no
+`postinstall` script, task or workspace command runs in them.
+
 ## Root lockfile policy
 
 `pnpm` is the only installer this workspace supports, and exactly one root
@@ -126,8 +146,18 @@ pnpm vscode-tasks:test   # unit tests, including JSONC and nested fixtures
 pnpm vscode-tasks:check  # scans the tracked manifests in this repository
 ```
 
-The guard prints the manifest path and line number only; it never resolves,
-executes or echoes a task command.
+### Nothing in an inspected manifest is executed
+
+The guard reads manifests; it never runs them. It lists tracked paths with
+`git ls-files`, reads each manifest as text and tokenizes it in memory. A task's
+`command`, `args`, `shell`, `dependsOn`, `env` and `${input:...}` values are
+never resolved, expanded, passed to a shell or echoed. A finding is the manifest
+path, the line number and a fixed sentence — the code a manifest carries may
+hold secrets, and the point of the rule is that nobody runs it.
+
+The CI job that runs the guard installs no dependencies and executes no
+repository script other than `scripts/check-vscode-tasks.mjs` and its test file,
+both of which are tracked and reviewed like any other file the job runs.
 
 ## Test coverage gate
 

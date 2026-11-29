@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Sub Rosa contributors
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -130,5 +130,22 @@ describe("check-workflow-credentials", () => {
     } finally {
       rmSync(raiz, { recursive: true, force: true });
     }
+  });
+
+  it("pins every action in the repository guards workflow to a full commit SHA", () => {
+    const workflow = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "repo-guards.yml"),
+      "utf-8",
+    );
+    const steps = workflow.split("\n").filter((line) => /^\s*-\s+uses:/.test(line));
+    assert.ok(steps.length > 0, "the workflow must use at least one action");
+    for (const step of steps) {
+      assert.match(
+        step,
+        /^\s*-\s+uses:\s+[\w.-]+\/[\w.-]+@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+$/,
+        `action not pinned to a reviewed full SHA: ${step.trim()}`,
+      );
+    }
+    assert.equal(steps.length, 6, "both jobs must pin checkout, pnpm/action-setup and setup-node");
   });
 });

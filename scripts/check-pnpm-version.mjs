@@ -46,7 +46,9 @@ export function findWorkflowPnpmVersions(
   for (const name of listDir(workflowDir)) {
     if (!/\.ya?ml$/.test(name)) continue;
     const text = readFile(join(workflowDir, name));
-    const stepPattern = /uses:\s*pnpm\/action-setup@v\d+[\s\S]{0,120}?version:\s*["']?([^"'\s]+)["']?/g;
+    // A step pinned to a full SHA (`@<40 hex>`) is still audited for its
+    // `version:` input; only the `uses:` form differs.
+    const stepPattern = /uses:\s*pnpm\/action-setup@(?:v\d+|[0-9a-f]{40})[\s\S]{0,120}?version:\s*["']?([^"'\s]+)["']?/g;
     for (const match of text.matchAll(stepPattern)) {
       results.push({ file: name, version: match[1] });
     }
