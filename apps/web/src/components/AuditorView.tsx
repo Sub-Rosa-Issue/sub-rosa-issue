@@ -5,6 +5,7 @@ import type { DemoTrace } from "../demo/trace";
 import { shortAddr } from "../lib/format";
 import { hexToBytes } from "../lib/hex";
 import { useRevealPhase } from "../lib/use-reveal-phase";
+import { browserDrandClient } from "../lib/drand";
 
 interface DecryptedRow {
   label: string;
@@ -81,8 +82,8 @@ export function AuditorView({ trace }: { trace: DemoTrace }) {
     setErr(null);
     setBidDemo(null);
     try {
-      const { quicknet, sealBid, openBid, generateNonce } = await import("@sub-rosa/tlock");
-      const client = quicknet();
+      const { sealBid, openBid, generateNonce } = await import("@sub-rosa/tlock");
+      const client = browserDrandClient();
       const round = trace.meta.revealRound;
       const nonce = generateNonce();
       const value = 42_000_000n;

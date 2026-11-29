@@ -31,7 +31,10 @@ has moved elsewhere.
 
 The same job runs `pnpm snapshot:check` to require the committed contract
 snapshot categories, while `web:test` checks the generated demo trace and its
-agreement with the dashboard fixture. The contract job regenerates Rust test
+agreement with the dashboard fixture. `web:test` also runs production builds
+with default and custom endpoint configuration and inspects the emitted
+`dist/index.html` to require the generated `connect-src` CSP meta tag and the
+same endpoint origins the browser clients resolve. The contract job regenerates Rust test
 snapshots and fails if tracked snapshots change or new snapshots appear. Run
 `node --test scripts/snapshot-ci.test.mjs` to verify these CI gates.
 

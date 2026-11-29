@@ -2,7 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { QUICKNET_HASH, assertQuicknetFixture } from "./quicknet.js";
+import {
+  QUICKNET_HASH,
+  assertQuicknetFixture,
+  quicknetChainUrl,
+} from "./quicknet.js";
 import { classifyDrandRound } from "./freshness.js";
 
 import fs from "node:fs";
@@ -16,6 +20,27 @@ const QUICKNET_FIXTURE = vectors[0];
 
 test("QUICKNET_HASH matches the frozen quicknet fixture", () => {
   assert.equal(QUICKNET_HASH, QUICKNET_FIXTURE.hash);
+});
+
+test("quicknetChainUrl appends the quicknet hash once", () => {
+  assert.equal(
+    quicknetChainUrl("https://api.drand.sh"),
+    `https://api.drand.sh/${QUICKNET_HASH}`,
+  );
+  assert.equal(
+    quicknetChainUrl("https://api.drand.sh/"),
+    `https://api.drand.sh/${QUICKNET_HASH}`,
+  );
+  assert.equal(
+    quicknetChainUrl(`https://drand.example.com/${QUICKNET_HASH}`),
+    `https://drand.example.com/${QUICKNET_HASH}`,
+  );
+});
+
+test("quicknetChainUrl rejects credentials, wildcards, and non-HTTP URLs", () => {
+  assert.throws(() => quicknetChainUrl("https://user:pass@drand.example.com"), /credentials/);
+  assert.throws(() => quicknetChainUrl("https://*.drand.example.com"), /wildcard/);
+  assert.throws(() => quicknetChainUrl("ftp://drand.example.com"), /http/);
 });
 
 test("required chain info fields are present in the fixture", () => {

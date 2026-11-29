@@ -48,6 +48,7 @@ export {
 
 export {
   quicknet,
+  quicknetChainUrl,
   chainInfo,
   currentRound,
   roundInSeconds,
