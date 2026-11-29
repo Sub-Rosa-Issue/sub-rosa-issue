@@ -15,7 +15,6 @@ import {
   generateAuditorKeypair,
   generateNonce,
   openBid,
-  quicknet,
   roundInSeconds,
   sealBid,
 } from "@sub-rosa/tlock";
@@ -28,6 +27,7 @@ import {
   LIVE_REVEAL_IN_SECONDS,
   LIVE_REVEAL_WINDOW_AFTER_REVEAL_SECONDS,
   NETWORK,
+  PUBLIC_ENV,
   detectChainNetworkPassphrase,
   displayError,
   freighterError,
@@ -44,6 +44,7 @@ import {
   type DemoActionName,
 } from "../lib/network-guard";
 import { DEMO_TRACE } from "../demo/trace";
+import { browserDrandClient } from "../lib/drand";
 import { formatCountdown, useDrandCountdown } from "./useDrandCountdown";
 import { useToast } from "../ui/Toast";
 import { useTime } from "../lib/time";
@@ -256,7 +257,7 @@ export function useRoundSession(active: UseCase) {
     );
     setStatus("working");
     try {
-      const drand = quicknet();
+      const drand = browserDrandClient();
       const revealInSeconds = commitWindowSeconds + LIVE_COMMIT_CLOSE_BEFORE_REVEAL_SECONDS;
       const revealRound = await roundInSeconds(drand, revealInSeconds);
       const info = await drand.chain().info();
@@ -374,7 +375,7 @@ export function useRoundSession(active: UseCase) {
       const round = roundTx.result.unwrap();
       const roundAuditorPublicKey = new Uint8Array(round.auditor_pubkey);
       const value = toDemoEscrowAmount(entryValue);
-      const drand = quicknet();
+      const drand = browserDrandClient();
       const sealed = await sealBid({
         value,
         nonce: generateNonce(),
@@ -442,7 +443,7 @@ export function useRoundSession(active: UseCase) {
     setRevealProgress(null);
     try {
       await guardNetwork("reveal");
-      const drand = quicknet();
+      const drand = browserDrandClient();
       const roundTx = await contract.get_round({ round_id: roundId });
       let round = roundTx.result.unwrap();
       if (round.status.tag === "Open") {

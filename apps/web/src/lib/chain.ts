@@ -12,11 +12,23 @@ import { useMemo } from "react";
 
 import { formatEscrowAmount } from "./amount";
 import { configuredNetworkPassphrase, publicEnv } from "./config";
+import { resolveBrowserEndpoints } from "./csp";
 
 const env = publicEnv();
+const endpoints = resolveBrowserEndpoints(env);
+
+/** Public build-time configuration, shared with the config banner and action gate. */
+export const PUBLIC_ENV: Record<string, string | undefined> = env;
+
+/**
+ * There is no SDK client until a wallet connects, so the public shell cannot
+ * claim an identity. The connected session re-evaluates the gate with the
+ * actual client in `useRoundSession`.
+ */
+export const SDK_CLIENT_IDENTITY = null;
 
 export const LOGO_SRC = "/sub-rosa-logo.png";
-export const RPC_URL = env.VITE_RPC_URL ?? "https://soroban-testnet.stellar.org";
+export const RPC_URL = endpoints.rpcUrl;
 export const NETWORK = configuredNetworkPassphrase(env);
 export const CONTRACT_ID = env.VITE_CONTRACT_ID;
 export const ESCROW_TOKEN_LABEL = env.VITE_ESCROW_TOKEN_LABEL ?? "token";

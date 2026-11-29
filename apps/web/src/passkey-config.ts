@@ -3,6 +3,8 @@ import type { CommitParams, SubRosaClient } from "@sub-rosa/sdk";
 import { assertNoUrlCredentials, validatePasskeySession } from "@sub-rosa/sdk";
 import { systemClock } from "@sub-rosa/time";
 
+import { resolveBrowserEndpoints } from "./lib/csp";
+
 /** Public testnet smart-wallet WASM (passkey-kit demo). Not a secret. */
 export const PASSKEY_TESTNET_WALLET_WASM_HASH =
   "ecd990f0b45ca6817149b6175f79b32efb442f35731985a084131e8265c4cd90";
@@ -14,8 +16,7 @@ const env: Record<string, string | undefined> =
       ? process.env
       : {};
 
-export const PASSKEY_RPC_URL =
-  env.VITE_RPC_URL ?? "https://soroban-testnet.stellar.org";
+export const PASSKEY_RPC_URL = resolveBrowserEndpoints(env).rpcUrl;
 
 export function resolvePasskeyRpcUrl(rawUrl: string = PASSKEY_RPC_URL): string {
   assertNoUrlCredentials(rawUrl, "VITE_RPC_URL");

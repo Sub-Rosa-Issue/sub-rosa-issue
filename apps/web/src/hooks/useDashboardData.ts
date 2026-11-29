@@ -6,6 +6,8 @@ import type { DashboardSnapshot } from "@sub-rosa/sdk";
 import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
 import { assertDashboardData } from "../dashboard/fixture-health-check";
 import { buildDashboardSnapshot } from "../dashboard/snapshot";
+import { publicEnv } from "../lib/config";
+import { resolveBrowserEndpoints } from "../lib/csp";
 import { useTime } from "../lib/time";
 import { useDrandCountdown } from "./useDrandCountdown";
 
@@ -47,8 +49,8 @@ export function isStale(fetchedAt: string | null | undefined, nowMs: number): bo
 
 export function useDashboardData(): UseDashboardDataResult {
   const { clock, scheduler } = useTime();
-  const endpoint = import.meta.env.VITE_DASHBOARD_ENDPOINT as string | undefined;
-  const useFixture = !endpoint?.trim();
+  const endpoint = resolveBrowserEndpoints(publicEnv()).dashboardUrl;
+  const useFixture = !endpoint;
 
   const [state, setState] = useState<Omit<UseDashboardDataResult, "snapshot" | "refetch">>(() => ({
     data: null,

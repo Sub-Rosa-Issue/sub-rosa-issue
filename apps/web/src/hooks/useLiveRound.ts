@@ -2,6 +2,8 @@ import { publicErrorMessage } from "@sub-rosa/logging/errors";
 // Copyright (c) 2026 Sub Rosa contributors
 import { useEffect, useRef, useState } from "react";
 import type { Round, BidState } from "@sub-rosa/sdk";
+import { publicEnv } from "../lib/config";
+import { resolveBrowserEndpoints } from "../lib/csp";
 import { useTime } from "../lib/time";
 import { classifyRoundPhase, type RoundPhase } from "../lib/round-phase";
 
@@ -16,7 +18,7 @@ export interface LiveRoundOptions {
 
 function defaultOptions(): LiveRoundOptions {
   return {
-    rpcUrl: import.meta.env.VITE_RPC_URL ?? "https://soroban-testnet.stellar.org",
+    rpcUrl: resolveBrowserEndpoints(publicEnv()).rpcUrl,
     networkPassphrase: import.meta.env.VITE_NETWORK_PASSPHRASE ?? "Test SDF Network ; September 2015",
     contractId: import.meta.env.VITE_CONTRACT_ID,
     roundId: import.meta.env.VITE_ROUND_ID ? BigInt(import.meta.env.VITE_ROUND_ID) : undefined,

@@ -14,10 +14,11 @@ import {
   currentRound,
   encodeBidPreimage,
   generateNonce,
-  quicknet,
   sealBid,
   openBid,
+  type DrandClient,
 } from "@sub-rosa/tlock";
+import { browserDrandClient } from "./drand";
 import type { AttackStep, CapDemoResult } from "./demoTypes";
 import { systemClock } from "@sub-rosa/time";
 import { DEMO_ACTIONS, type DemoAction, type DemoActionGate } from "./config";
@@ -121,7 +122,7 @@ export function sealOffCipher(value: bigint, nonce: Uint8Array): string {
  *  throws when the read path is sealed (i.e. safe). */
 export async function earlyReadBid(
   fakeCipher: string,
-  client: ReturnType<typeof quicknet>,
+  client: DrandClient,
 ): Promise<bigint> {
   const decoded = Buffer.from(fakeCipher, "base64");
   if (decoded.length === 0) throw new Error("empty ciphertext");
@@ -149,7 +150,7 @@ export async function runSealAttackDemo(): Promise<{
   sealOn: AttackStep[];
   revealRound: number;
 }> {
-  const client = quicknet();
+  const client = browserDrandClient();
   const revealRound = (await currentRound(client)) + 15;
   const value = 42_000_000n;
   const nonce = generateNonce();

@@ -3,7 +3,10 @@
 // (chain hash 52db9ba7…, bls-unchained-g1-rfc9380, 3s rounds).
 
 import {
+  defaultChainOptions,
   fetchBeacon,
+  HttpCachingChain,
+  HttpChainClient,
   quicknetClient,
   roundAt as drandRoundAt,
 } from "drand-client";
@@ -49,8 +52,53 @@ export function assertQuicknetFixture(info: {
 
 export type DrandClient = ReturnType<typeof quicknetClient>;
 
-export function quicknet(): DrandClient {
-  return quicknetClient();
+/**
+ * The Quicknet chain URL for a configured Drand API base. Accepts either the
+ * bare API origin (`https://api.drand.sh`) or an already chain-qualified URL,
+ * so the browser and the deployment config can share one variable.
+ */
+export function quicknetChainUrl(baseUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(baseUrl.trim());
+  } catch {
+    throw new Error("Drand URL must be a valid absolute HTTP(S) URL.");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("Drand URL must use http:// or https://.");
+  }
+  if (url.username || url.password) {
+    throw new Error("Drand URL must not contain credentials.");
+  }
+  if (url.hostname.includes("*")) {
+    throw new Error("Drand URL must not use a wildcard host.");
+  }
+
+  const path = url.pathname.replace(/\/+$/, "");
+  if (!path.endsWith(`/${QUICKNET_HASH}`)) {
+    url.pathname = `${path}/${QUICKNET_HASH}`;
+  }
+  url.hash = "";
+  return url.toString().replace(/\/$/, "");
+}
+
+/**
+ * Quicknet client. With no argument this is the default public chain; with a
+ * URL it contacts exactly the configured origin while keeping the Quicknet
+ * chain-hash and public-key verification parameters.
+ */
+export function quicknet(baseUrl?: string): DrandClient {
+  if (!baseUrl) return quicknetClient();
+
+  const options = {
+    ...defaultChainOptions,
+    chainVerificationParams: {
+      chainHash: QUICKNET_HASH,
+      publicKey: QUICKNET_FIXTURE.public_key,
+    },
+  };
+  const chain = new HttpCachingChain(quicknetChainUrl(baseUrl), options);
+  return new HttpChainClient(chain, options);
 }
 
 export async function chainInfo(client: DrandClient) {
