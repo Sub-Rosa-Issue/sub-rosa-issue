@@ -80,3 +80,23 @@ test('findMismatches returns an empty array when every entry matches', () => {
   ];
   assert.deepEqual(findMismatches('10.13.1', entries), []);
 });
+
+test('findWorkflowPnpmVersions reads the version from a SHA-pinned action-setup step', () => {
+  const files = {
+    'pinned.yml': [
+      'jobs:',
+      '  build:',
+      '    steps:',
+      '      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0',
+      '        with:',
+      '          version: 10.13.1',
+    ].join('\n'),
+  };
+  const result = findWorkflowPnpmVersions(
+    '.github/workflows',
+    (path) => files[path.split('/').pop()],
+    () => Object.keys(files),
+  );
+
+  assert.deepEqual(result, [{ file: 'pinned.yml', version: '10.13.1' }]);
+});

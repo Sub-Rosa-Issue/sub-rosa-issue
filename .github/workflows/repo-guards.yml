@@ -1,0 +1,82 @@
+name: Repository guards
+
+# One job per repository policy. Both are blocking: the workflow fails when
+# either job fails, and no step uses continue-on-error. Splitting them keeps the
+# failing policy visible in the check name, and lets either one be required or
+# reverted without the other.
+#
+# The guards are Node-only: they read the tracked file list from `git ls-files`,
+# read what they audit with the filesystem API and import no workspace package,
+# so neither job installs dependencies.
+#
+# No step executes anything the checkout asks for. The editor job never
+# resolves, runs, expands or shells out to a task from the manifests it reads —
+# it reports their path and line only — so a repository cannot get CI to run a
+# task by declaring one.
+#
+# Actions are pinned to full commit SHAs instead of floating major tags, so a
+# run executes the commit that was reviewed. Each pin below is the commit the
+# action's `v4` tag resolved to when this workflow was added, with the release
+# named in the trailing comment; moving a pin is a reviewed commit that shows
+# which third-party code the next run will execute.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  root-lockfile-policy:
+    name: Root lockfile matches the declared package manager
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Read-only workflow: downstream steps do not push
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10.13.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Test the root lockfile guard
+        run: pnpm lockfile:test
+
+      - name: Enforce one supported root lockfile
+        run: pnpm lockfile:check
+
+  editor-auto-run-tasks:
+    name: No VS Code task runs on folder open
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Read-only workflow: downstream steps do not push
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10.13.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Test the editor task guard
+        run: pnpm vscode-tasks:test
+
+      - name: Reject VS Code tasks that run on folder open
+        run: pnpm vscode-tasks:check
