@@ -13,6 +13,8 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { SubRosaClient } from "../src/client.js";
 import { MAINNET_ARTIFACTS } from "../src/mainnet-artifacts.js";
 import {
+  assertMainnetConfirmed,
+  assertReadinessForExecute,
   defaultMainnetReadinessInput,
   parseMicroStroops,
   runMainnetReadiness,
@@ -173,6 +175,7 @@ async function main() {
         value: bid,
         nonce,
         round: revealRound,
+        revealRound,
         client: drand,
         identity: new TextEncoder().encode(`micro:${bidderKp.publicKey()}`),
         auditorPublicKey: auditor.publicKey,

@@ -168,7 +168,10 @@ describe("Watch Mode Queue / Store Integration", () => {
           status: { tag: state.status },
           reveal_round: 1n,
           reveal_deadline: 1_000_000n,
+          clearing_rule: { tag: "HighestBid" },
+          bidders: state.winner ? [state.winner] : [],
           winner: state.winner,
+          winning_bid: state.winner ? 750n : undefined,
         };
       },
       settle: async (id: bigint) => {
@@ -178,9 +181,19 @@ describe("Watch Mode Queue / Store Integration", () => {
           mockRoundStates["20"].status = "Settled";
         }
       },
+      getBiddersPage: async () => ({
+        data: ["GWINNER"],
+        total: 1,
+        next_cursor: undefined,
+        has_more: false,
+      }),
       bidders: async function* () {},
       getSeal: async () => null,
-      getBidState: async () => ({ revealed_value: null }),
+      getBidState: async () => ({
+        escrow: 1000n,
+        revealed_value: 750n,
+        settled: false,
+      }),
       clear: async () => "GWINNER",
       void: async () => {},
       openReveal: async () => {},
@@ -287,15 +300,28 @@ describe("Watch Mode Queue / Store Integration", () => {
         status: { tag: "Cleared" },
         reveal_round: 1n,
         reveal_deadline: 1_000_000n,
+        clearing_rule: { tag: "HighestBid" },
+        bidders: ["GWINNER"],
         winner: "GWINNER",
+        winning_bid: 750n,
       }),
       settle: async () => {
         settleStarted = true;
         return new Promise(() => {}); // never resolves
       },
+      getBiddersPage: async () => ({
+        data: ["GWINNER"],
+        total: 1,
+        next_cursor: undefined,
+        has_more: false,
+      }),
       bidders: async function* () {},
       getSeal: async () => null,
-      getBidState: async () => ({ revealed_value: null }),
+      getBidState: async () => ({
+        escrow: 1000n,
+        revealed_value: 750n,
+        settled: false,
+      }),
       clear: async () => "GWINNER",
       void: async () => {},
       openReveal: async () => {},
@@ -321,9 +347,10 @@ describe("Watch Mode Queue / Store Integration", () => {
       shutdownTimeoutMs: 200,
     });
 
-    while (!settleStarted) {
+    for (let i = 0; i < 10_000 && !settleStarted; i++) {
       await new Promise((r) => setImmediate(r));
     }
+    assert.strictEqual(settleStarted, true, "a Cleared round with a readable winner should reach settle");
 
     // Trigger shutdown
     stopping = true;

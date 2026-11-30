@@ -3,11 +3,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-const CHECKER = new URL("check-line-lengths.mjs", import.meta.url).pathname;
-const REPO_ROOT = new URL("..", import.meta.url).pathname;
+const CHECKER = fileURLToPath(new URL("check-line-lengths.mjs", import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /** Run the checker and return output and code, without throwing on failure. */
 function runChecker(cwd, extraArgs = []) {

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Sub Rosa contributors
-import { publicErrorMessage } from "@sub-rosa/logging/errors";
+import { normalizeError, publicErrorMessage } from "@sub-rosa/logging/errors";
 import { useMemo, useState } from "react";
 import { SubRosaClient, validatePasskeySession } from "@sub-rosa/sdk";
 import { CAP_SAFETY_COPY } from "../demo/trace";
@@ -132,7 +132,7 @@ export function PasskeyPanel({
       );
     } catch (e) {
       setStatus("error");
-      const err = e instanceof Error ? e : new Error(String(e));
+      const err = e instanceof Error ? e : new Error(normalizeError(e).message);
       setPanelError(err);
       setMessage(publicErrorMessage(e));
     }
@@ -174,7 +174,7 @@ export function PasskeyPanel({
       setMessage(`Smart wallet deployed on testnet: ${created.contractId}`);
     } catch (e) {
       setStatus("error");
-      const err = e instanceof Error ? e : new Error(String(e));
+      const err = e instanceof Error ? e : new Error(normalizeError(e).message);
       setPanelError(err);
       const detail = publicErrorMessage(e);
       setMessage(
@@ -223,6 +223,7 @@ export function PasskeyPanel({
             commitment: new Uint8Array(32),
             ciphertext: new Uint8Array([0x61, 0x67, 0x65]),
             auditorBlob: new Uint8Array(1),
+            sealRound: 1,
           },
           escrow: 100_000n,
           bidder: session.account,
@@ -234,7 +235,7 @@ export function PasskeyPanel({
       setMessage("Passkey commit submitted successfully.");
     } catch (e: unknown) {
       setStatus("error");
-      const err = e instanceof Error ? e : new Error(String(e));
+      const err = e instanceof Error ? e : new Error(normalizeError(e).message);
       setPanelError(err);
       // Ensure fixture secret seed is kept strictly out of the error message
       const scrubbed = err.message.replace(/\bS[A-Z2-7]{55}\b/g, "[REDACTED]");

@@ -37,6 +37,11 @@ pub enum Error {
     InvalidLimit = 39,
     // Escrow accounting
     EscrowNotConserved = 40,
+    // Seal-round window & pagination
+    SealRoundTooEarly = 50,
+    SealRoundTooLate = 51,
+    InvalidSealRoundZero = 52,
+    InvalidCursor = 53,
 }
 
 /// Round lifecycle. Mirrors the state machine in PRD §6.

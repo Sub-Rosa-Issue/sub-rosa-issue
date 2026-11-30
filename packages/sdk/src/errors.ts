@@ -32,7 +32,11 @@ export type RoundContractErrorCode =
   | "NoValidBids"
   | "RoundFull"
   | "InvalidLimit"
-  | "EscrowNotConserved";
+  | "EscrowNotConserved"
+  | "SealRoundTooEarly"
+  | "SealRoundTooLate"
+  | "InvalidSealRoundZero"
+  | "InvalidCursor";
 
 export interface RoundContractErrorSpec {
   readonly code: number;
@@ -78,6 +82,10 @@ export const ROUND_CONTRACT_ERRORS: Readonly<Record<number, RoundContractErrorSp
   38: { code: 38, name: "RoundFull", retryable: false },
   39: { code: 39, name: "InvalidLimit", retryable: false },
   40: { code: 40, name: "EscrowNotConserved", retryable: false },
+  50: { code: 50, name: "SealRoundTooEarly", retryable: false },
+  51: { code: 51, name: "SealRoundTooLate", retryable: false },
+  52: { code: 52, name: "InvalidSealRoundZero", retryable: false },
+  53: { code: 53, name: "InvalidCursor", retryable: false },
 });
 
 export const ROUND_CONTRACT_ERRORS_BY_NAME: Readonly<Record<string, RoundContractErrorSpec>> = Object.freeze(
@@ -438,5 +446,40 @@ export class SubRosaTimeoutError extends Error {
     this.lastStatus = params.lastStatus;
     this.timeoutMs = params.timeoutMs;
     this.pollIntervalMs = params.pollIntervalMs;
+  }
+}
+
+export type PaginationErrorReason =
+  | "invalid_page"
+  | "repeated_bidder"
+  | "repeated_cursor";
+
+/**
+ * Raised when paginating the bidder index fails on an invalid or inconsistent
+ * page. The reason is machine-readable so callers can retry or abort.
+ */
+export class SubRosaPaginationError extends Error {
+  readonly name = "SubRosaPaginationError";
+  readonly roundId: bigint;
+  readonly reason: PaginationErrorReason;
+  readonly bidder?: string;
+
+  constructor(roundId: bigint, reason: PaginationErrorReason, bidder?: string) {
+    let message: string;
+    switch (reason) {
+      case "invalid_page":
+        message = `round ${roundId}: page token is invalid or out of range`;
+        break;
+      case "repeated_bidder":
+        message = `round ${roundId}: bidder ${bidder ?? "unknown"} appears multiple times in the index`;
+        break;
+      case "repeated_cursor":
+        message = `round ${roundId}: pagination cursor did not advance`;
+        break;
+    }
+    super(message);
+    this.roundId = roundId;
+    this.reason = reason;
+    this.bidder = bidder;
   }
 }

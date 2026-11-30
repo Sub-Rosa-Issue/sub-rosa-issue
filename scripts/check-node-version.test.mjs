@@ -35,6 +35,14 @@ test('checks every setup-node step and reports missing versions', () => {
   assert.match(errors[1], /missing\.yml.*found undefined/);
 });
 
+test('accepts SHA-pinned setup-node steps', () => {
+  const pinned = workflow.replace(
+    'actions/setup-node@v4',
+    'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4',
+  );
+  assert.deepEqual(validateNodeVersions('22\n', packageJson, { 'check.yml': pinned }), []);
+});
+
 test('rejects a workflow without setup-node', () => {
   const errors = validateNodeVersions('22\n', packageJson, {
     'rust.yml': 'jobs:\n  check:\n    steps:\n      - uses: actions/checkout@v4\n',

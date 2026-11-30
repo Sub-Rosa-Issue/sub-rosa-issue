@@ -92,7 +92,14 @@ describe("createPaidFetch response parsing", () => {
   });
 
   test("does not pay when the challenge amount differs from the request", async () => {
-    const paidFetch = createPaidFetch({ secret: TEST_SECRET });
+    const paidFetch = createPaidFetch({
+      secret: TEST_SECRET,
+      expectedQuote: {
+        asset: "USDC",
+        destination: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        maxAmountStroops: 1_000_000n,
+      },
+    });
     const originalFetch = globalThis.fetch;
     const originalGetPaymentRequiredResponse = x402HTTPClient.prototype.getPaymentRequiredResponse;
     const originalCreatePaymentPayload = x402HTTPClient.prototype.createPaymentPayload;
@@ -358,7 +365,9 @@ describe("createPaidFetch request timeout", () => {
         body: "{}",
         signal: caller.signal,
       });
-      setTimeout(() => caller.abort(reason), 20);
+      // Abort on the next microtask: the mock attaches its abort listener
+      // synchronously when the response stream starts.
+      queueMicrotask(() => caller.abort(reason));
       await assert.rejects(pending, (error: unknown) => error === reason);
     } finally {
       globalThis.fetch = originalFetch;

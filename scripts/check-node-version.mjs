@@ -24,7 +24,7 @@ export function validateNodeVersions(versionFile, packageJsonText, workflows) {
     const lines = content.split(/\r?\n/);
     let setupCount = 0;
     for (let i = 0; i < lines.length; i++) {
-      const step = lines[i].match(/^(\s*)-\s+uses:\s*actions\/setup-node@v\d+\s*$/);
+      const step = lines[i].match(/^(\s*)-\s+uses:\s*actions\/setup-node@(?:v\d+|[0-9a-f]{40})\s*(?:#.*)?$/);
       if (!step) continue;
       setupCount++;
       let versionInStep;

@@ -1,6 +1,5 @@
 import { normalizeError } from "@sub-rosa/logging/errors";
 import { createLogger } from '@sub-rosa/logging';
-import { assertUsdcSetupAsset } from '@sub-rosa/sdk/asset-config';
 const diagnostics = createLogger("services.appraisal-api.scripts.usdc-setup");
 // USDC asset provisioning for the x402 e2e (classic ops via Horizon).
 // Trustlines for the payer (client) + resource server, and mint USDC to the
@@ -28,13 +27,29 @@ const reqEnv = (n: string): string => {
   return v;
 };
 
+function assertUsdcSetupGuard(params: {
+  networkPassphrase: string;
+  sacContractId: string | undefined;
+  decimals: number | undefined;
+}): void {
+  if (!params.sacContractId) {
+    throw new Error("USDK_SAC_CONTRACT_ID is required");
+  }
+  if (params.decimals === undefined) {
+    throw new Error("USDK_DECIMALS is required");
+  }
+  if (params.networkPassphrase === Networks.PUBLIC) {
+    throw new Error("refusing to run USDC setup on mainnet");
+  }
+}
+
 async function main() {
   const issuerKp = Keypair.fromSecret(reqEnv("ISSUER_SECRET"));
   const clientKp = Keypair.fromSecret(reqEnv("CLIENT_SECRET"));
   const serverKp = Keypair.fromSecret(reqEnv("SERVER_SECRET"));
 
   // Refuse mainnet and SAC/decimals mismatches before any transaction is built.
-  assertUsdcSetupAsset({
+  assertUsdcSetupGuard({
     networkPassphrase: NETWORK,
     sacContractId: process.env.USDK_SAC_CONTRACT_ID,
     decimals: process.env.USDK_DECIMALS

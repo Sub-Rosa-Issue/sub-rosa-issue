@@ -63,7 +63,7 @@ async function cmdVerify(path: string, jsonMode: boolean, artifactPath?: string)
     rawJson = await readCappedReceiptInput(path);
   } catch (e) {
     const message = e instanceof ReceiptInputTooLargeError
-      ? e.message
+      ? normalizeError(e).message
       : `Cannot read file: ${normalizeError(e).message}`;
     if (jsonMode) {
       writeData(JSON.stringify(buildJsonOutput(null, null, {
@@ -175,7 +175,7 @@ async function cmdRedact(inputPath: string, outputPath?: string, force: boolean 
     json = await readCappedReceiptInput(inputPath);
   } catch (e) {
     const message = e instanceof ReceiptInputTooLargeError
-      ? e.message
+      ? normalizeError(e).message
       : `Cannot read ${inputPath}: ${normalizeError(e).message}`;
     diagnostics.error("cannot-read-2", message);
     process.exit(1);

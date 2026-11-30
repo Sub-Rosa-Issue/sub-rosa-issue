@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { networkFingerprint, type RoundReceipt } from "@sub-rosa/sdk";
+import { networkFingerprint, expectedRoundEventSequence, ROUND_EVENT_PHASE_BY_NAME, type RoundReceipt } from "@sub-rosa/sdk";
 import { OutcomePanel } from "./OutcomePanel";
 import { SettlementRail } from "./SettlementRail";
 import { PENDING_SETTLEMENT, verifySettlement, type VerifiedSettlement } from "../lib/verified-settlement";
@@ -21,15 +21,30 @@ function bid(value: string | null, settled: boolean, escrow = "1000000000") {
   };
 }
 
+const ROUND_ID = "7";
+
+// The verifier rejects a receipt that does not list the round's on-chain
+// lifecycle in order, so the fixture carries the bindings' canonical sequence.
+const EVENTS = expectedRoundEventSequence(BigInt(ROUND_ID)).map(
+  ({ name, roundId }, i) => ({
+    name,
+    topics: ["symbol_short", "u64"] as const,
+    roundId: roundId.toString(),
+    ledger: 100 + i,
+    phase: ROUND_EVENT_PHASE_BY_NAME[name],
+  }),
+);
+
 function receipt(overrides: Partial<RoundReceipt> = {}): RoundReceipt {
   return {
     version: 1, network: NETWORK, networkFingerprint: networkFingerprint(NETWORK),
     contractId: `C${"A".repeat(55)}`, exportedAt: "2026-01-01T00:00:00.000Z",
-    roundId: "7", itemRef: "00".repeat(32), revealRound: 1, clearingRule: "HighestBid",
+    roundId: ROUND_ID, itemRef: "00".repeat(32), revealRound: 1, clearingRule: "HighestBid",
     commitDeadline: "1", revealDeadline: "2", operator: `G${"O".repeat(55)}`, auditorPubkey: "00",
     bidders: [W, L],
     bids: { [W]: bid("750000000", true), [L]: bid("500000000", true, "900000000") },
     winner: W, winningValue: "750000000", status: "Settled",
+    events: EVENTS,
     ...overrides,
   };
 }

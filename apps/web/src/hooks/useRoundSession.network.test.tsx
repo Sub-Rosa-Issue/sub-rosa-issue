@@ -23,7 +23,7 @@ let sequence = 0;
 
 const wrapped = (value: unknown) => ({ result: { unwrap: () => value } });
 const contract = {
-  options: { networkPassphrase: TESTNET },
+  options: { contractId: "contract", networkPassphrase: TESTNET },
   get_round: async () =>
     wrapped({
       status: { tag: revealing ? "Revealing" : "Open" },
@@ -59,6 +59,7 @@ mock.module(new URL("../lib/chain.ts", import.meta.url).href, {
   namedExports: {
     CONTRACT_ID: "contract",
     NETWORK: TESTNET,
+    PUBLIC_ENV: { VITE_CONTRACT_ID: "contract", VITE_NETWORK_PASSPHRASE: TESTNET },
     LIVE_COMMIT_CLOSE_BEFORE_REVEAL_SECONDS: 10,
     LIVE_COMMIT_WINDOW_SECONDS: 27,
     LIVE_REVEAL_IN_SECONDS: 37,
@@ -110,6 +111,7 @@ mock.module("@sub-rosa/tlock", {
       commitment: new Uint8Array(32),
       ciphertext: new Uint8Array(8),
       auditorBlob: new Uint8Array(8),
+      sealRound: 1,
     }),
   },
 });

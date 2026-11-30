@@ -36,6 +36,8 @@ export default defineConfig(({ command, mode }) => ({
       events: require.resolve("events/"),
       "node:crypto": require.resolve("crypto-browserify"),
       "node:buffer": require.resolve("buffer/"),
+      // Injected at the logging package, which has no browser deps of its own.
+      "process/browser": require.resolve("process/browser"),
     },
   },
   define: {

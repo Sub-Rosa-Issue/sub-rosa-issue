@@ -53,8 +53,9 @@ function runCli(args: string[]): { status: number | null; stdout: string; stderr
 function spawnWriter(target: string, payload: string, startAt: number): ChildProcess {
   const script = `
     const { writeOutputFile } = await import(process.env.WRITER_MODULE);
-    const wait = Number(process.env.WRITER_START_AT) - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    const now = performance.timeOrigin + performance.now();
+    const wait = Number(process.env.WRITER_START_AT) - now;
+    if (wait > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
     try {
       writeOutputFile(process.env.WRITER_TARGET, process.env.WRITER_PAYLOAD);
       process.stdout.write("OK");
@@ -237,7 +238,7 @@ test("concurrent writers to a fresh path keep exactly one intact file and never 
     const out = join(dir, "receipt.json");
     const payloadA = "A".repeat(4096) + "\n";
     const payloadB = "B".repeat(4096) + "\n";
-    const startAt = Date.now() + 500;
+    const startAt = performance.timeOrigin + performance.now() + 500;
 
     // Both processes race to publish the same destination without --force. The
     // atomic link guarantees exactly one full payload lands; the loser sees the
