@@ -140,6 +140,35 @@ describe("KeeperStatusClient successful JSON parsing", () => {
     assert.equal(chunksPulled, 3);
   });
 
+  it("never buffers a response that exposes no body stream", async () => {
+    let arrayBufferCalls = 0;
+    const limit = 32;
+    const client = new KeeperStatusClient({
+      baseURL: "http://keeper.test",
+      maxResponseBytes: limit,
+      fetchImpl: async () => {
+        const res = new Response(null, { status: 200 });
+        assert.equal(res.body, null);
+        Object.defineProperty(res, "arrayBuffer", {
+          value: async () => {
+            arrayBufferCalls += 1;
+            return new ArrayBuffer(limit + 1);
+          },
+        });
+        return res;
+      },
+    });
+    await assert.rejects(
+      () => client.getStatus(),
+      (error: unknown) => {
+        assert.ok(error instanceof StatusJsonParseError);
+        assert.equal(error.status, 200);
+        return true;
+      },
+    );
+    assert.equal(arrayBufferCalls, 0, "the no-stream path must not buffer the body");
+  });
+
   it("rejects over-limit non-2xx responses with StatusResponseTooLargeError", async () => {
     const client = new KeeperStatusClient({
       baseURL: "http://keeper.test",

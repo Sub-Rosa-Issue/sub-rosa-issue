@@ -185,11 +185,11 @@ async function readCappedResponseText(res: Response, maxBytes: number): Promise<
     return new TextDecoder().decode(merged);
   }
 
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf.byteLength > maxBytes) {
-    throw new StatusResponseTooLargeError(res.status, maxBytes);
-  }
-  return new TextDecoder().decode(buf);
+  // No body stream means an empty body (a null body is how fetch represents
+  // one). Do not fall back to `arrayBuffer()`: a non-conforming fetch could
+  // expose bytes that way without any stream to cap, and buffering them would
+  // defeat `maxResponseBytes`.
+  return "";
 }
 
 async function parseErrorBody(res: Response, maxBytes: number): Promise<ApiError> {
