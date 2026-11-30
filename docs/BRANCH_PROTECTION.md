@@ -12,7 +12,7 @@ Proposed settings for issue
 > [verification](#verification-after-applying) below passes against the
 > upstream repository.
 
-Live state, checked `2026-11-28T08:45Z` against upstream `main` at `939e22e`:
+Live state, checked `2026-11-30T08:25Z` against upstream `main` at `8f9d745`:
 
 | Check | Result |
 | --- | --- |
@@ -58,8 +58,8 @@ first land on another branch and be submitted as a pull request.
 ## Required status checks
 
 The contexts are the GitHub Actions **job names**. They were taken from upstream
-`main` at `939e22e`, and each one already reports a check run on that commit.
-Nine workflows that run on every pull request gate it through eight contexts:
+`main` at `8f9d745`, and each one already reports a check run on that commit.
+Eleven workflows that run on every pull request gate it through ten contexts:
 
 | Required context | Workflow | Job |
 | --- | --- | --- |
@@ -68,9 +68,11 @@ Nine workflows that run on every pull request gate it through eight contexts:
 | `check` | `Bindings check` (`.github/workflows/bindings-check.yml`) | `check` |
 | `check` | `Line lengths check` (`.github/workflows/line-lengths.yml`) | `check` |
 | `coverage` | `TypeScript coverage` (`.github/workflows/coverage.yml`) | `coverage` |
+| `drand-tools` | `Drand tools checks` (`.github/workflows/drand-tools.yml`) | `drand-tools` |
 | `keeper` | `Keeper checks` (`.github/workflows/keeper.yml`) | `keeper` |
 | `round-contract` | `Contract tests` (`.github/workflows/contract.yml`) | `round-contract` |
 | `sdk` | `SDK checks` (`.github/workflows/sdk.yml`) | `sdk` |
+| `tlock` | `Tlock checks` (`.github/workflows/tlock.yml`) | `tlock` |
 | `web` | `Web checks` (`.github/workflows/web.yml`) | `web` |
 
 Two workflows both name their job `check`. GitHub matches required checks by
@@ -80,7 +82,7 @@ job. Any later always-on workflow whose job is named `check` is also covered
 automatically.
 
 Re-read the job names in `.github/workflows/` before applying. If a gate was
-added or renamed since `939e22e`, update `required_status_checks` to match. A
+added or renamed since `8f9d745`, update `required_status_checks` to match. A
 required context that never reports leaves every pull request blocked.
 
 ### Deliberately not required
@@ -143,9 +145,11 @@ organization level, so no `OrganizationAdmin` actor needs to be added here.
           { "context": "appraisal" },
           { "context": "check" },
           { "context": "coverage" },
+          { "context": "drand-tools" },
           { "context": "keeper" },
           { "context": "round-contract" },
           { "context": "sdk" },
+          { "context": "tlock" },
           { "context": "web" }
         ]
       }

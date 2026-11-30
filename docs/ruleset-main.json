@@ -33,9 +33,11 @@
           { "context": "appraisal" },
           { "context": "check" },
           { "context": "coverage" },
+          { "context": "drand-tools" },
           { "context": "keeper" },
           { "context": "round-contract" },
           { "context": "sdk" },
+          { "context": "tlock" },
           { "context": "web" }
         ]
       }
