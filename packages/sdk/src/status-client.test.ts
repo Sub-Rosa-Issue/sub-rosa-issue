@@ -15,6 +15,7 @@ import {
   type StatusClientOptions,
 } from "./status-client.js";
 import { createFakeTime } from "@sub-rosa/time";
+import { SubRosaClientConfigError } from "./errors.js";
 import type { KeeperStatusResponse } from "./status.js";
 
 const FIXTURES_DIR = join(dirname(fileURLToPath(import.meta.url)), "../fixtures");
@@ -367,13 +368,15 @@ describe("KeeperStatusClient readiness", () => {
     assert.equal(verdict.ready === false && verdict.reason, "round_mismatch");
   });
 
-  it("errors never include keeper URL userinfo", async () => {
-    const { c } = client([LIVE], {
-      baseURL: "http://operator:hunter2@keeper.test",
-      fetchImpl: async (url) => { throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${String(url)}`); },
-    });
-    const verdict = await c.readiness();
-    assert.equal(verdict.ready === false && verdict.reason, "unavailable");
-    assert.ok(verdict.ready === false && !verdict.error.includes("hunter2") && !verdict.error.includes("operator:"));
+  it("rejects keeper URLs that embed credentials without echoing them", () => {
+    assert.throws(
+      () => new KeeperStatusClient({ baseURL: "http://operator:hunter2@keeper.test" }),
+      (err: unknown) => {
+        assert.ok(err instanceof SubRosaClientConfigError);
+        assert.match(err.message, /must not contain credentials/);
+        assert.ok(!err.message.includes("hunter2") && !err.message.includes("operator:"));
+        return true;
+      },
+    );
   });
 });

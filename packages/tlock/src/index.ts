@@ -61,6 +61,16 @@ export {
   type DrandClient,
 } from "./quicknet.js";
 
+export {
+  createValidatingQuicknetClient,
+  ValidatingHttpChainClient,
+  validateContentType,
+  DrandMediaTypeError,
+  UNEXPECTED_MEDIA_TYPE_ERROR,
+  QUICKNET_CHAIN_VERIFICATION,
+  type ValidatingHttpOptions,
+} from "./http-client.js";
+
 export { drandSignatureToSoroban, encodeG1Soroban } from "./bls.js";
 
 export {

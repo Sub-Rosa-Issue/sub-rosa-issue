@@ -13,8 +13,8 @@
 
 /**
  * Stable reasons a seal round can fall outside the commit window. Mirrors the
- * contract's `Error` variants: SealRoundTooEarly (40), SealRoundTooLate (41),
- * InvalidSealRoundZero (42).
+ * contract's `Error` variants: SealRoundTooEarly (50), SealRoundTooLate (51),
+ * InvalidSealRoundZero (52).
  */
 export type SealRoundErrorReason =
   | "seal-round-too-early"

@@ -259,6 +259,54 @@ function quoteExpiry(entry: Record<string, unknown>): number | undefined {
   return undefined;
 }
 
+/**
+ * Reject a 402 challenge that cannot be paid as-is: no payable quote, no
+ * positive amount, or an expired window. This guards generic callers that
+ * supply no expected quote, so an unpayable/expired offer is never signed.
+ */
+function assertChallengePayable(
+  paymentRequired: PaymentRequired,
+  options: { status?: number; nowSeconds?: () => number } = {},
+): void {
+  const status = options.status;
+  const entry = firstQuote(paymentRequired);
+  if (!entry) {
+    throw new X402PaymentError(
+      "x402 payment required response contained no payable quote (402)",
+      status,
+    );
+  }
+  const hasAmount = (
+    ["amount", "maxAmountRequired", "max_amount_required", "price", "value"] as const
+  ).some((key) => {
+    const value = entry[key];
+    if (typeof value === "number") return Number.isFinite(value) && value > 0;
+    if (typeof value === "bigint") return value > 0n;
+    if (typeof value === "string") {
+      const n = Number(value.trim());
+      return Number.isFinite(n) && n > 0;
+    }
+    return false;
+  });
+  if (!hasAmount) {
+    throw new X402PaymentError(
+      "x402 payment required response has no payable amount (402)",
+      status,
+    );
+  }
+  const timeout = entry.maxTimeoutSeconds;
+  if (typeof timeout === "number" && (!Number.isFinite(timeout) || timeout <= 0)) {
+    throw new X402PaymentError("x402 payment challenge has expired (402)", status);
+  }
+  const expiry = quoteExpiry(entry);
+  if (expiry !== undefined) {
+    const now = (options.nowSeconds ?? (() => systemClock.nowSeconds()))();
+    if (!Number.isFinite(now) || expiry <= now) {
+      throw new X402PaymentError("x402 payment challenge has expired (402)", status);
+    }
+  }
+}
+
 /** Verify the 402 challenge against the quote the client requested. */
 export function assertChallengeMatchesQuote(
   paymentRequired: PaymentRequired,
@@ -539,31 +587,38 @@ export function createPaidFetch(config: PaidClientConfig) {
         bodyForParse,
       );
     } catch {
-      throw new QuoteMismatchError("empty-challenge", first.status);
+      throw new X402PaymentError(
+        "invalid x402 payment required response (402)",
+        first.status,
+      );
     }
 
-    // Bind the payment to the quote this call requested. A changed asset,
-    // amount, destination, or expiry must not be paid.
-    if (!options.expectedQuote) {
-      throw new QuoteMismatchError("empty-challenge", first.status);
-    }
-    assertChallengeMatchesQuote(paymentRequired, options.expectedQuote, options.nowSeconds);
+    // Refuse challenges that cannot be paid as-is (no quote, no amount, or an
+    // expired window) before any payment is built — this holds even for
+    // generic callers that supply no expected quote.
+    assertChallengePayable(paymentRequired, {
+      status: first.status,
+      nowSeconds: options.nowSeconds,
+    });
 
-    // Bind the quote to the mandate before any Stellar transfer.
+    // Bind the payment to the quote this call requested. An exact quote, when
+    // supplied, pins asset/amount/destination/expiry; the mandate cap, when
+    // supplied, bounds asset/destination/amount and refuses expired offers.
+    // A changed asset, amount, destination, or expiry must not be paid.
+    if (options.expectedQuote) {
+      assertChallengeMatchesQuote(paymentRequired, options.expectedQuote, options.nowSeconds);
+    }
     if (config.expectedQuote) {
       assertPaymentQuoteAllowed(
         paymentRequired as unknown as { accepts?: AcceptsEntry[] },
         config.expectedQuote,
       );
-      // Re-check the body right before signing: a retry or config change must
-      // not smuggle an unsafe body into the paid second fetch.
-      assertPaidRequestBodyAllowed(init);
-    } else {
-      // Legacy / generic callers without a mandate guard: still never pay for
-      // oversized or credential-bearing bodies, but tolerate a missing body so
-      // response-parsing tests keep their stable errors.
-      assertPaidRequestBodyAllowed(init, { requireBody: false });
     }
+
+    // Re-check the body right before signing: a retry or config change must not
+    // smuggle an unsafe body into the paid second fetch. Generic callers with
+    // no mandate guard tolerate a missing body so response-parsing still works.
+    assertPaidRequestBodyAllowed(init, { requireBody: config.expectedQuote !== undefined });
 
     const payload = await http.createPaymentPayload(paymentRequired);
     const payHeaders = http.encodePaymentSignatureHeader(payload);

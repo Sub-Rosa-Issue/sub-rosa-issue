@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { discoverWebTestFiles } from "../apps/web/scripts/run-tests.mjs";
+
 const web = readFileSync(new URL("../.github/workflows/web.yml", import.meta.url), "utf8");
 const contract = readFileSync(new URL("../.github/workflows/contract.yml", import.meta.url), "utf8");
 const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
-const webScripts = JSON.parse(readFileSync(new URL("../apps/web/package.json", import.meta.url), "utf8")).scripts;
 
 test("web CI blocks on snapshot inventory and dashboard evidence checks", () => {
   assert.equal(scripts["snapshot:check"], "node scripts/check-snapshots.mjs");
@@ -15,8 +16,9 @@ test("web CI blocks on snapshot inventory and dashboard evidence checks", () => 
   assert.doesNotMatch(web, /\bcontinue-on-error\s*:/);
   assert.ok(web.indexOf("pnpm install --frozen-lockfile --ignore-scripts") < web.indexOf("pnpm snapshot:check"));
   assert.ok(web.indexOf("pnpm snapshot:check") < web.indexOf("pnpm web:test"));
-  assert.match(webScripts.test, /src\/dashboard\/fixture-health-check\.test\.ts/);
-  assert.match(webScripts.test, /src\/demo\/trace-health-check\.test\.ts/);
+  const discovered = discoverWebTestFiles();
+  assert.ok(discovered.includes("src/dashboard/fixture-health-check.test.ts"));
+  assert.ok(discovered.includes("src/demo/trace-health-check.test.ts"));
 });
 
 test("contract CI rejects regenerated or newly created snapshots", () => {

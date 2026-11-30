@@ -12,7 +12,8 @@ use crate::storage::{
     TEMP_THRESHOLD,
 };
 use crate::types::{
-    BidState, ClearingRule, DataKey, Error, EscrowLedger, GlobalConfig, Round, Status,
+    BidState, ClearingRule, DataKey, Error, EscrowLedger, GlobalConfig, Round, RoundAssetConfig,
+    Status,
 };
 use crate::{conserved, SubRosaRound, SubRosaRoundClient};
 
@@ -145,7 +146,7 @@ fn drand_round(f: &Fixture, operator: &Address, commit_deadline: u64, reveal_dea
         &commit_deadline,
         &reveal_deadline,
         &Bytes::from_array(&f.env, b"auditor"),
-        &native_xlm(&f.env),
+        &sac_asset_config(&f.env),
     )
 }
 
@@ -165,21 +166,23 @@ fn b32(env: &Env, byte: u8) -> BytesN<32> {
     BytesN::from_array(env, &[byte; 32])
 }
 
-/// Native XLM asset config, the default for tests that don't exercise SAC
-/// binding. `create_round` takes it on every call but does not itself validate
-/// the fields, so tests that only need a well-formed round pass this.
-pub fn native_xlm(env: &Env) -> RoundAssetConfig {
+pub fn sac_asset_config(env: &Env) -> RoundAssetConfig {
     RoundAssetConfig {
-        asset_type: String::from_str(env, "native"),
-        contract_id: String::from_str(env, ""),
-        code: String::from_str(env, "XLM"),
+        asset_type: String::from_str(env, "sac"),
+        contract_id: String::from_str(
+            env,
+            "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+        ),
+        code: String::from_str(env, "USDC"),
         decimals: 7,
-        issuer: String::from_str(env, ""),
+        issuer: String::from_str(
+            env,
+            "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+        ),
     }
 }
 
 fn open_round(f: &Fixture, operator: &Address) -> u64 {
-    let asset_config = sac_asset_config(&f.env);
     f.client.create_round(
         operator,
         &b32(&f.env, 1),
@@ -188,7 +191,7 @@ fn open_round(f: &Fixture, operator: &Address) -> u64 {
         &1_500,
         &2_500,
         &Bytes::from_array(&f.env, b"auditor-pubkey"),
-        &native_xlm(&f.env),
+        &sac_asset_config(&f.env),
     )
 }
 
@@ -317,7 +320,7 @@ fn create_round_rejects_commit_after_reveal() {
     let operator = Address::generate(&f.env);
     let res = f.client.try_create_round(
         &operator, &b32(&f.env, 1), &2_000, &ClearingRule::HighestBid,
-        &2_000, &2_500, &Bytes::from_array(&f.env, b"a"), &native_xlm(&f.env),
+        &2_000, &2_500, &Bytes::from_array(&f.env, b"a"), &sac_asset_config(&f.env),
     );
     assert!(res.is_err());
 }
@@ -328,7 +331,7 @@ fn create_round_rejects_deadline_in_past() {
     let operator = Address::generate(&f.env);
     let res = f.client.try_create_round(
         &operator, &b32(&f.env, 1), &2_000, &ClearingRule::HighestBid,
-        &500, &2_500, &Bytes::from_array(&f.env, b"a"), &native_xlm(&f.env),
+        &500, &2_500, &Bytes::from_array(&f.env, b"a"), &sac_asset_config(&f.env),
     );
     assert!(res.is_err());
 }
@@ -342,7 +345,7 @@ fn create_round_rejects_overflowing_reveal_round() {
     let operator = Address::generate(&f.env);
     let res = f.client.try_create_round(
         &operator, &b32(&f.env, 1), &u64::MAX, &ClearingRule::HighestBid,
-        &1_500, &2_500, &Bytes::from_array(&f.env, b"a"),
+        &1_500, &2_500, &Bytes::from_array(&f.env, b"a"), &sac_asset_config(&f.env),
     );
     assert!(res.is_err());
 }
@@ -1123,7 +1126,7 @@ fn full_lifecycle_real_drand_signature() {
     let id = f.client.create_round(
         &operator, &b32(&f.env, 0xAB), &VEC_ROUND, &ClearingRule::HighestBid,
         &commit_deadline, &reveal_deadline, &Bytes::from_array(&f.env, b"auditor"),
-        &native_xlm(&f.env),
+        &sac_asset_config(&f.env),
     );
 
     let alice = funded_bidder(&f, 1_000);
@@ -1847,7 +1850,7 @@ fn many_bidders_across_multiple_pages_settle_conserving_escrow() {
     // Walk the bidder index in three pages; the pages must agree with the full
     // list and report a stable total before anything is revealed.
     let mut paged: Vec<Address> = Vec::new(&f.env);
-    let mut cursor: u32 = 0;
+    let mut cursor: Option<Bytes> = None;
     loop {
         let page = f.client.get_bidders_page(&id, &cursor, &3);
         assert_eq!(
@@ -1857,7 +1860,7 @@ fn many_bidders_across_multiple_pages_settle_conserving_escrow() {
         for i in 0..page.data.len() {
             paged.push_back(page.data.get(i).unwrap());
         }
-        if page.next_cursor == 0 {
+        if !page.has_more {
             break;
         }
         cursor = page.next_cursor;
@@ -2285,6 +2288,11 @@ pub(super) const DOCUMENTED_ERROR_CODES: &[(Error, u32)] = &[
     (Error::InvalidLimit, 39),
     // ── 40–49: escrow accounting ──
     (Error::EscrowNotConserved, 40),
+    // ── 50–53: seal-round window & pagination ──
+    (Error::SealRoundTooEarly, 50),
+    (Error::SealRoundTooLate, 51),
+    (Error::InvalidSealRoundZero, 52),
+    (Error::InvalidCursor, 53),
 ];
 
 /// Convert an `Error` to its on-chain discriminant using the [`repr(u32)`]
@@ -2324,6 +2332,10 @@ pub(super) fn variant_name(e: Error) -> &'static str {
         Error::RoundFull => "RoundFull",
         Error::InvalidLimit => "InvalidLimit",
         Error::EscrowNotConserved => "EscrowNotConserved",
+        Error::SealRoundTooEarly => "SealRoundTooEarly",
+        Error::SealRoundTooLate => "SealRoundTooLate",
+        Error::InvalidSealRoundZero => "InvalidSealRoundZero",
+        Error::InvalidCursor => "InvalidCursor",
     }
 }
 
@@ -2371,7 +2383,7 @@ fn error_table_enumerates_every_variant() {
     // DOCUMENTED_ERROR_CODES.
     assert_eq!(
         DOCUMENTED_ERROR_CODES.len(),
-        28,
+        32,
         "DOCUMENTED_ERROR_CODES appears missing entries. The exhaustive \
          `variant_name` match already enforces parity at compile time — \
          update it together with this list and contracts/round/ERRORS.md."
@@ -2385,11 +2397,12 @@ fn error_codes_use_reserved_ranges() {
     //   10–22   → lifecycle/timing
     //   30–39   → crypto/validation
     //   40–49   → escrow accounting
+    //   50–53   → seal-round window & pagination
     // New categories should pick a fresh, contiguous range — not collide with
     // logging conventions — and update ERRORS.md at the same time.
     for (variant, code) in DOCUMENTED_ERROR_CODES {
         let name = variant_name(*variant);
-        let in_range = matches!(*code, 1..=4 | 10..=22 | 30..=39 | 40..=49);
+        let in_range = matches!(*code, 1..=4 | 10..=22 | 30..=39 | 40..=49 | 50..=53);
         assert!(
             in_range,
             "{name} = {code} falls outside the documented code ranges; \
@@ -2415,6 +2428,7 @@ fn shared_pagination_round() -> (Fixture, u64, Vec<Address>) {
             &Bytes::from_array(&f.env, b"c"),
             &100,
             &Bytes::new(&f.env),
+            &2_000,
         );
         bidders.push_back(bidder);
     }
@@ -2513,6 +2527,7 @@ fn bidder_cursor_snapshot_survives_append_and_overwrite() {
             &Bytes::from_array(&f.env, b"c"),
             &100,
             &Bytes::new(&f.env),
+            &2_000,
         );
     }
     let second = f.client.get_bidders_page(&id, &first.next_cursor, &3);

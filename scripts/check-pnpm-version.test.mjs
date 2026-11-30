@@ -44,7 +44,7 @@ test('findWorkflowPnpmVersions reads the version from each workflow file', () =>
   };
   const result = findWorkflowPnpmVersions(
     '.github/workflows',
-    (path) => files[path.split('/').pop()],
+    (path) => files[path.split(/[\\/]/).pop()],
     () => Object.keys(files),
   );
 
@@ -58,7 +58,7 @@ test('findWorkflowPnpmVersions ignores workflows with no pnpm/action-setup step'
   const files = { 'rust-only.yml': 'jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n' };
   const result = findWorkflowPnpmVersions(
     '.github/workflows',
-    (path) => files[path.split('/').pop()],
+    (path) => files[path.split(/[\\/]/).pop()],
     () => Object.keys(files),
   );
   assert.deepEqual(result, []);

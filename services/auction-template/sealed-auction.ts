@@ -252,6 +252,7 @@ async function testnetMain() {
     const nonce = generateNonce();
     const sealed = await sealBid({
       value, nonce, round: revealRound, revealRound, client: drand,
+      contractId, bidderId: Keypair.fromSecret(secret).publicKey(),
       identity: new TextEncoder().encode(`bidder:${who}`),
       auditorPublicKey: auditor.publicKey,
     });

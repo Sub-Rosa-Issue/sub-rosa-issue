@@ -12,7 +12,6 @@ import type {
   AssembledTransaction,
   Result,
 } from "@stellar/stellar-sdk/contract";
-import type { RoundAssetConfig } from "@sub-rosa/round-bindings";
 import { basicNodeSigner } from "@stellar/stellar-sdk/contract";
 import {
   Client as RoundContract,
@@ -29,7 +28,7 @@ import {
 } from "@sub-rosa/round-bindings/event-snapshot";
 import { toHex } from "@sub-rosa/tlock";
 import type { SealedBid } from "@sub-rosa/tlock";
-import type { RoundReceipt } from "./receipt.js";
+import type { RoundReceipt, RoundReceiptEvent } from "./receipt.js";
 import { assertSealedBid } from "./encrypted-blob.js";
 import type { SealedBidBinding } from "./encrypted-blob.js";
 import { networkFingerprint } from "./receipt.js";
@@ -54,6 +53,7 @@ import {
   SubRosaEscrowConservationError,
   SubRosaMissingReturnValueError,
   SubRosaNetworkMismatchError,
+  SubRosaPaginationError,
   SubRosaAssetValidationError,
   SubRosaSubmitError,
   SubRosaTimeoutError,
@@ -126,6 +126,12 @@ export interface SubRosaClientConfig {
    */
   assetConfig?: import("./asset-config.js").AssetConfig;
   /**
+   * Optional passkey session binding checked before value-moving calls. When
+   * present the SDK verifies the session's contract, network, and account match
+   * this client before submitting.
+   */
+  session?: PasskeySessionBinding;
+  /**
    * @internal Testing hook: inject a mock Soroban RPC server for simulation.
    */
   _server?: rpc.Server;
@@ -183,6 +189,10 @@ export interface CommitParams {
    * it (tlock >= this change), otherwise it must be supplied.
    */
   sealRound?: number | bigint;
+  /** The binding the seal is expected to satisfy (value, nonce, round). */
+  binding?: SealedBidBinding;
+  /** Passkey session to check for this call, overriding the client default. */
+  session?: PasskeySessionBinding;
 }
 
 export interface RevealParams {
@@ -248,7 +258,7 @@ export class SubRosaClient {
       rpcTimeoutMs = resolveRequestTimeoutMs(config.rpcTimeoutMs);
     } catch (error) {
       throw new SubRosaClientConfigError(
-        `rpcTimeoutMs: ${error instanceof Error ? error.message : String(error)}`,
+        `rpcTimeoutMs: ${normalizeError(error).message}`,
       );
     }
 
@@ -513,6 +523,15 @@ export class SubRosaClient {
   }
 
   async commit(params: CommitParams): Promise<void> {
+    const session = params.session ?? this.#session;
+    if (session) {
+      validatePasskeySession(session, {
+        contractId: this.contractId,
+        networkPassphrase: this.networkPassphrase,
+        account: params.bidder ?? this.#source,
+      });
+    }
+
     // Gate the seal before submitting. Size/encoding defects surface here
     // instead of as an on-chain PayloadTooLarge revert, and — when the caller
     // passes the value/nonce/round it sealed from — a blob whose commitment

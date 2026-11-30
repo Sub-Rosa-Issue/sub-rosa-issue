@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Sub Rosa contributors
 import { createLogger } from '../packages/logging/src/index.cjs';
+import { normalizeError } from '../packages/logging/src/errors.cjs';
 const diagnostics = createLogger("scripts.dependabot-security");
 /**
  * Check (and optionally enable) the repository-level Dependabot security
@@ -154,7 +155,7 @@ export function main(argv = process.argv.slice(2), api = ghApi) {
   try {
     opts = parseArgs(argv);
   } catch (error) {
-    diagnostics.error("usage", error instanceof Error ? error.message : "Unknown argument parsing error");
+    diagnostics.error("usage", normalizeError(error).message);
     return 2;
   }
 
