@@ -72,6 +72,16 @@ pnpm --filter @sub-rosa/receipt-cli receipt redact src/fixtures/golden.json /tmp
 For which fields are removed and how redaction affects verification, consult the
 [receipt guide](../../docs/RECEIPTS.md). Review the resulting file before publishing.
 
+## Output files
+
+`export` and `redact` never overwrite an existing receipt unless `--force` is
+passed. A new receipt is published atomically with a hard link, so two writers
+targeting the same path cannot clobber each other: the second fails with an
+`already exists` error instead of replacing the first. An existing zero-byte
+file counts as existing and is refused the same way; pass `--force` to replace
+it (empty or not). Writes go through an owner-only (`0600`) temporary file that
+is removed on every failure path.
+
 ## Development checks
 
 ```sh

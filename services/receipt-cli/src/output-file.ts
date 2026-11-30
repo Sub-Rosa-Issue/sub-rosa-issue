@@ -2,15 +2,26 @@
 // Guarded output writing for the receipt CLI.
 //
 // A receipt is written to an exclusively created temporary file next to the
-// destination and then renamed into place, so a failed or interrupted write
-// never leaves a half-written receipt and never touches an existing file.
+// destination and then published with a single atomic filesystem operation, so
+// a failed or interrupted write never leaves a half-written receipt and never
+// touches an existing file.
+//
+// Publishing without `--force` uses `link(2)` (a hard link) rather than checking
+// for the destination and then renaming. The check-then-rename pair is racy: a
+// second writer can create a non-empty target between the two steps, and the
+// rename would silently replace that file. `link` fails atomically with `EEXIST`
+// if the target already exists, so no concurrent writer can be clobbered.
+//
+// An existing destination is never replaced without `--force`, even when it is
+// empty (0 bytes): its mere existence makes `link` fail with `EEXIST`. Use
+// `--force` to overwrite an existing receipt (empty or not) via atomic `rename`.
 
 import {
   closeSync,
   fsyncSync,
+  linkSync,
   openSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -24,35 +35,10 @@ export const MAX_OUTPUT_FILE_SIZE = 10 * 1024 * 1024; // 10 MiB
 const TEMP_CREATE_ATTEMPTS = 32;
 
 export interface WriteOutputOptions {
-  /** Replace an existing non-empty output file instead of refusing it. */
+  /** Replace an existing output file instead of refusing it. */
   force?: boolean;
   /** Override the output size cap (bytes). */
   maxBytes?: number;
-}
-
-/**
- * Refuse an output path that already holds data. The check runs before any
- * temporary file is created, so an existing receipt is never truncated.
- */
-function assertTargetWritable(filePath: string, force: boolean, maxBytes: number): void {
-  let stats;
-  try {
-    stats = statSync(filePath);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw e;
-  }
-
-  if (stats.isFile() && stats.size > maxBytes) {
-    throw new Error(
-      `Output file "${filePath}" exceeds maximum allowed size of ${maxBytes} bytes.`,
-    );
-  }
-  if (stats.size > 0 && !force) {
-    throw new Error(
-      `Output file "${filePath}" exists and is not empty. Use --force to overwrite.`,
-    );
-  }
 }
 
 interface TempFile {
@@ -87,12 +73,36 @@ function createTempFile(filePath: string): TempFile {
 }
 
 /**
+ * Publish `tempPath` at `filePath` without clobbering an existing target.
+ *
+ * Uses `link(2)`, which either creates the target atomically or fails with
+ * `EEXIST` if the path already exists. This closes the check-then-rename race:
+ * there is no window in which another writer's file can appear and be lost. On
+ * a filesystem without hard-link support the link fails and we surface the error
+ * rather than fall back to a clobbering rename.
+ */
+function publishNewFile(tempPath: string, filePath: string): void {
+  try {
+    linkSync(tempPath, filePath);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error(
+        `Output file "${filePath}" already exists. Use --force to overwrite.`,
+      );
+    }
+    throw e;
+  }
+}
+
+/**
  * Write `data` to `filePath` through an exclusively created temporary file.
  *
  * The temporary file is removed on every failure path, including a failure to
- * flush or to rename it into place, and an existing destination is left exactly
- * as it was. `force` only permits replacing an already-present, non-empty
- * destination; it never allows a partial write to land there.
+ * flush or to publish it into place, and an existing destination is left exactly
+ * as it was. Without `force` the destination is published atomically only when
+ * it did not exist; an existing destination of any size (including an empty
+ * file) is refused. With `force` the destination is replaced atomically via
+ * `rename(2)` once the new file is complete.
  */
 export function writeOutputFile(
   filePath: string,
@@ -106,8 +116,6 @@ export function writeOutputFile(
   if (payload.byteLength > maxBytes) {
     throw new Error(`Refusing to write ${payload.byteLength} bytes; the limit is ${maxBytes} bytes.`);
   }
-
-  assertTargetWritable(filePath, force, maxBytes);
 
   let temp: TempFile | undefined;
   let fdOpen = false;
@@ -125,8 +133,15 @@ export function writeOutputFile(
     closeSync(temp.fd);
     fdOpen = false;
 
-    renameSync(temp.path, filePath);
-    temp = undefined;
+    if (force) {
+      // Atomic replace: a single rename swaps the directory entry.
+      renameSync(temp.path, filePath);
+      temp = undefined; // the temporary name no longer exists
+    } else {
+      // Atomic no-clobber: the target name now points at the same inode as the
+      // temp file; the finally block removes the leftover temp name.
+      publishNewFile(temp.path, filePath);
+    }
   } finally {
     if (temp) {
       if (fdOpen) {

@@ -65,6 +65,9 @@ export {
   createValidatingQuicknetClient,
   ValidatingHttpChainClient,
   validateContentType,
+  DrandMediaTypeError,
+  UNEXPECTED_MEDIA_TYPE_ERROR,
+  QUICKNET_CHAIN_VERIFICATION,
   type ValidatingHttpOptions,
 } from "./http-client.js";
 
