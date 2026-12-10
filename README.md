@@ -192,6 +192,7 @@ pnpm mainnet:verify         # mainnet read-only proof
 | [docs/GITHUB_ACTIONS_SECURITY.md](./docs/GITHUB_ACTIONS_SECURITY.md) | Repository Actions security settings, including fork PR approval |
 | [docs/LIMITATIONS.md](./docs/LIMITATIONS.md) | Known scope boundaries |
 | [docs/DEPENDABOT_SECURITY.md](./docs/DEPENDABOT_SECURITY.md) | Enable and verify Dependabot alerts + security updates |
+| **[SECURITY.md](./SECURITY.md)** | Vulnerability reporting and incident-response policy |
 
 ## Status (submission)
 
