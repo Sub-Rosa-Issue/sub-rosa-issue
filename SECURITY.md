@@ -2,38 +2,36 @@
 
 ## Supported Versions
 
-Security updates are applied to the latest `main` branch and active releases of Sub-Rosa.
+Security fixes are applied to the active `main` branch (`0.1.x` workspace packages, Soroban contracts, keeper service, and web app) in `Sub-Rosa-Issue/sub-rosa-issue`.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| `main`  | :white_check_mark: |
+| Version / Branch | Supported |
+| --- | --- |
+| `main` (`0.1.x`) | Yes |
+| Older tags / forks | No |
 
-## Reporting a Vulnerability (Private Vulnerability Reporting)
+## Reporting a Vulnerability
 
-**Please do not report security vulnerabilities through public GitHub issues, discussions, or pull requests.**
+Please **do not** open a public GitHub issue, pull request, or discussion for security vulnerabilities, and never include live Stellar secret keys, API tokens, `.env` files, or mainnet account seeds in public reports.
 
-We use **GitHub Private Vulnerability Reporting** so security researchers can submit confidential security advisories directly to the maintainers:
+Report vulnerabilities privately using GitHub Private Vulnerability Reporting:
 
-1. Navigate to the [**Security Advisories**](https://github.com/Sub-Rosa-Issue/sub-rosa-issue/security/advisories/new) page for this repository (`Security` tab -> `Report a vulnerability`).
-2. Provide a clear description of the vulnerability, affected component(s) (`contracts/sub-rosa`, `services/indexer`, `packages/sdk`, or `apps/web`), reproduction steps or proof-of-concept, and potential impact.
-3. Submit the draft advisory privately.
+1. Open [Security Advisories](https://github.com/Sub-Rosa-Issue/sub-rosa-issue/security/advisories/new) on `Sub-Rosa-Issue/sub-rosa-issue`.
+2. Include the affected component (for example `contracts/sub-rosa-round`, `@sub-rosa/sdk`, `@sub-rosa/tlock`, keeper service, or web frontend).
+3. Provide clear reproduction steps, affected commits or branches, and potential impact (such as fund loss, bid leakage before round reveal, or keeper/signer compromise).
 
-### What to Expect
+## Suspected Credential or Key Theft
 
-- **Acknowledgment**: Within 48 hours of submission.
-- **Triage & Assessment**: Within 5 business days, maintainers will validate severity and coordinate remediation in a private fork associated with the security advisory.
-- **Disclosure**: Coordinated disclosure once a patch is verified and released.
+If you suspect a Stellar signing key, keeper/relayer secret, GitHub token, or deployment credential has been exposed or compromised:
 
-## Maintainer Verification & Automation
+1. **Isolate:** Stop the affected keeper, relayer, or local process and disconnect any compromised host or CI runner from the network.
+2. **Revoke:** Revoke or invalidate the exposed API tokens, GitHub Actions secrets, and any authorized session keys or contract signers immediately.
+3. **Rotate from a clean machine:** Generate replacement Stellar keypairs and service credentials on a known-clean device, transfer remaining funds out of affected accounts if needed, and update runtime secrets without reusing old seeds.
+4. **Preserve evidence:** Capture logs, git commit history, CI run artifacts, and Stellar transaction hashes/ledgers before wiping or rebuilding the compromised environment.
 
-Maintainers can enable or verify GitHub Private Vulnerability Reporting at any time using the repository helper script:
+## Maintainer Response Checklist
 
-```bash
-# Check current Private Vulnerability Reporting status
-node scripts/private-vulnerability-reporting.mjs --repo Sub-Rosa-Issue/sub-rosa-issue
-
-# Enable Private Vulnerability Reporting via GitHub REST API
-node scripts/private-vulnerability-reporting.mjs --repo Sub-Rosa-Issue/sub-rosa-issue --enable
-```
-
-See [`docs/PRIVATE_VULNERABILITY_REPORTING.md`](docs/PRIVATE_VULNERABILITY_REPORTING.md) for the complete operational runbook.
+- [ ] Acknowledge receipt of the private advisory and confirm scope.
+- [ ] Reproduce and assess severity across contracts, SDK, tlock, and keeper services.
+- [ ] Prepare and test a fix in a private temporary fork/branch before public disclosure.
+- [ ] Rotate any exposed credentials or test keys if secrets were involved.
+- [ ] Publish the fix and coordinate advisory disclosure once users and operators can upgrade.
