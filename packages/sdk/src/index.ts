@@ -128,6 +128,20 @@ export {
   type AssetType,
 } from "./asset-config.js";
 export {
+  reconcileAssetConfigs,
+  normalizeNamedAssetFixtures,
+  formatAssetReconciliationReport,
+  type NamedAssetFixture,
+  type CanonicalAssetDeclaration,
+  type ReconciliationField,
+  type AssetMissingFinding,
+  type AssetConflictFinding,
+  type InvalidAssetFixture,
+  type AssetCodeReconciliationGroup,
+  type AssetReconciliationStatus,
+  type AssetReconciliationReport,
+} from "./asset-reconcile.js";
+export {
   assertDeploymentMatches,
   assertMainnetConfirmed,
   assertMicroAmounts,
