@@ -15,6 +15,7 @@ pnpm --filter @sub-rosa/keeper run watch
 | Command | Purpose |
 |---------|---------|
 | `npm run start` | One-shot keep: open + reveal a single round |
+| `npm run forecast` | Read-only forecast of upcoming commit, reveal and void deadlines |
 | `npm run watch` | Long-running watch mode (poll + act on in-flight rounds) |
 | `npm run serve` | Watch mode **plus** the status HTTP API in one process |
 | `npm run queue add N` | Add a round to the persisted watch queue |
@@ -22,6 +23,42 @@ pnpm --filter @sub-rosa/keeper run watch
 | `npm run queue remove N` | Remove a round from the queue |
 | `npm run queue claim N` | Take the exclusive lease on a round |
 | `npm run queue release N` | Give back a lease this owner holds |
+
+## Deadline forecast
+
+`npm run forecast` is a strictly read-only operator view built from the same
+status snapshot the HTTP API serves. It reads the persisted store and on-chain
+round state, then groups upcoming commit, reveal and void deadlines by urgency.
+It never signs, submits or schedules anything, and it does not require
+`KEEPER_SECRET`.
+
+```bash
+# Default 24-hour look-ahead, human-readable
+ROUND_CONTRACT_ID=C... npm run forecast
+
+# Custom look-ahead window and JSON output
+ROUND_CONTRACT_ID=C... npm run forecast -- --lookahead 3600 --json
+
+# Equivalent direct invocation
+ROUND_CONTRACT_ID=C... node --import tsx src/run.ts --deadlines --lookahead 3600
+```
+
+| Group | Meaning |
+|-------|---------|
+| `overdue` | Deadline is earlier than now |
+| `imminent` | Deadline is within 15 minutes (`DEADLINE_IMMINENT_SECONDS`) |
+| `soon` | Deadline is within 1 hour (`DEADLINE_SOON_SECONDS`) |
+| `upcoming` | Deadline is inside the look-ahead window but later than `soon` |
+| `unavailable` | The status snapshot could not provide that deadline |
+
+Settled and Voided rounds are excluded. A deadline exactly at
+`now + look-ahead` is included. Entries inside a group sort by deadline, then by
+exact round id (numeric, so `9` precedes `10`), then commit → reveal → void.
+`--json` prints the same structure as stable JSON.
+
+| Env var | Default | Description |
+|---------|---------|-------------|
+| `KEEPER_DEADLINE_LOOKAHEAD_SECONDS` | `86400` | Default forecast look-ahead window; `--lookahead` overrides it |
 
 ## Status HTTP API
 
