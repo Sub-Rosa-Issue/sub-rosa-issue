@@ -42,6 +42,7 @@ export {
   createPaidFetch,
   assertPaidRequestBodyAllowed,
   assertPaymentQuoteAllowed,
+  comparePaymentQuote,
   quoteAmountToStroops,
   paymentRequiredAmountToStroops,
   AppraisalResponseParseError,
@@ -50,6 +51,8 @@ export {
   type PaidClientConfig,
   type PaidResult,
   type AppraisalQuoteRefusalCode,
+  type QuoteComparison,
+  type QuoteComparisonMismatch,
 } from "./client.js";
 
 export type { SettleResponse } from "@x402/core/types";

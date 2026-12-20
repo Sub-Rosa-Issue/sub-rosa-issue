@@ -474,6 +474,96 @@ export function assertPaymentQuoteAllowed(
     }
   }
 }
+
+/** A single stable mismatch code reported by the offline quote comparison. */
+export type QuoteComparisonMismatch =
+  | "QUOTE_ASSET_MISMATCH"
+  | "QUOTE_DESTINATION_MISMATCH"
+  | "QUOTE_EXCEEDS_CAP"
+  | "QUOTE_EXPIRED"
+  | "QUOTE_INVALID";
+
+/** Result of comparing a proposed 402 quote against expected settings. */
+export interface QuoteComparison {
+  /** True when every applicable check passed. */
+  ok: boolean;
+  /** Every mismatch found, in a stable order: asset, destination, price, expiry. */
+  mismatches: QuoteComparisonMismatch[];
+}
+
+/**
+ * Compare a proposed 402 payment quote against expected settings and report
+ * every mismatch as a stable code.
+ *
+ * Pure: no network, no payment payload, no signatures, no payment headers, no
+ * throws. It reuses the same checks and thresholds the paid client applies in
+ * `assertPaymentQuoteAllowed` — destination, asset, price (cap) and expiry — so
+ * an offline inspection stays in sync with the live paid client. `nowSeconds`
+ * is an explicit reference time (defaults to the wall clock) so results are
+ * deterministic and boundary-friendly.
+ */
+export function comparePaymentQuote(
+  paymentRequired: { accepts?: AcceptsEntry[] },
+  expected: NonNullable<PaidClientConfig["expectedQuote"]>,
+  nowSeconds: number = systemClock.nowSeconds(),
+): QuoteComparison {
+  const mismatches: QuoteComparisonMismatch[] = [];
+
+  const accepts = paymentRequired.accepts;
+  if (!Array.isArray(accepts) || accepts.length === 0) {
+    return { ok: false, mismatches: ["QUOTE_INVALID"] };
+  }
+  const entry = accepts[0] as AcceptsEntry;
+
+  // Asset
+  const asset = typeof entry.asset === "string" ? entry.asset : "";
+  if (expected.asset !== undefined && (!asset || asset !== expected.asset)) {
+    mismatches.push("QUOTE_ASSET_MISMATCH");
+  }
+
+  // Destination
+  const payTo = typeof entry.payTo === "string" ? entry.payTo : "";
+  if (expected.destination !== undefined && (!payTo || payTo !== expected.destination)) {
+    mismatches.push("QUOTE_DESTINATION_MISMATCH");
+  }
+
+  // Price / cap — same normalization and threshold as assertPaymentQuoteAllowed.
+  const rawAmount = entry.amount ?? entry.maxAmountRequired;
+  let amount: bigint | undefined;
+  try {
+    amount = paymentRequiredAmountToStroops(rawAmount);
+  } catch {
+    amount = undefined;
+  }
+  if (amount === undefined || amount > expected.maxAmountStroops) {
+    mismatches.push("QUOTE_EXCEEDS_CAP");
+  }
+
+  // Expiry — same boundary semantics as assertPaymentQuoteAllowed: only strictly
+  // past expiry counts; `expiresAt === now` is still valid.
+  if (expected.expiresAt !== undefined) {
+    if (!Number.isSafeInteger(expected.expiresAt) || expected.expiresAt < 0) {
+      mismatches.push("QUOTE_INVALID");
+    } else if (nowSeconds > expected.expiresAt) {
+      mismatches.push("QUOTE_EXPIRED");
+    }
+  }
+  const timeout = entry.maxTimeoutSeconds;
+  if (typeof timeout === "number") {
+    if (!Number.isFinite(timeout) || timeout <= 0) {
+      mismatches.push("QUOTE_EXPIRED");
+    }
+    const extraExpires =
+      entry.extra && typeof entry.extra.expiresAt === "number"
+        ? (entry.extra.expiresAt as number)
+        : undefined;
+    if (extraExpires !== undefined && nowSeconds > extraExpires) {
+      mismatches.push("QUOTE_EXPIRED");
+    }
+  }
+
+  return { ok: mismatches.length === 0, mismatches };
+}
 function assertUrlHasNoCredentials(rawUrl: string, label: string): void {
   let parsed: URL;
   try {

@@ -1,0 +1,6 @@
+{
+  "asset": "USDC",
+  "destination": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "maxAmountStroops": 1000000,
+  "expiresAt": 1700000060
+}
