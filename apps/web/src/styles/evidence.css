@@ -662,3 +662,105 @@
   height: 0;
   pointer-events: none;
 }
+
+/* Recorded-trace replay (#709) */
+.trace-replay:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.trace-replay-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.trace-replay-controls .btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  filter: grayscale(0.4);
+}
+
+.trace-replay-indicator {
+  margin: 0 0 0 auto;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+
+.trace-replay-keys {
+  margin-bottom: 16px;
+  font-size: 0.82rem;
+}
+
+.trace-replay-summary {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-1);
+}
+
+.trace-replay-summary h3 {
+  margin: 0 0 10px;
+  font-family: var(--display);
+  font-size: 1rem;
+}
+
+.trace-replay-bidders {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-replay-bidder {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 14px;
+  align-items: baseline;
+  padding: 10px 14px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius);
+  background: var(--surface-0);
+}
+
+.trace-replay-bidder-bid {
+  font-family: var(--mono);
+  font-size: 0.9rem;
+}
+
+.trace-replay-bidder-status {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.trace-replay-outcome {
+  margin-top: 16px;
+}
+
+.trace-replay-outcome dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.trace-replay-outcome dl > div {
+  padding: 10px 14px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius);
+  background: var(--surface-0);
+}
+
+.trace-replay-outcome dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.trace-replay-outcome dd {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 0.95rem;
+}

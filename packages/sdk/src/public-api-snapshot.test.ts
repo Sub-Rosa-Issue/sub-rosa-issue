@@ -51,6 +51,7 @@ const EXPECTED_EXPORTS = [
   "SubRosaTimeoutError",
   "SubRosaTransactionError",
   "TERMINAL_ROUND_STATUSES",
+  "WatchRoundTimeoutError",
   "assertDeploymentMatches",
   "assertMainnetConfirmed",
   "assertMicroAmounts",
@@ -91,6 +92,7 @@ const EXPECTED_EXPORTS = [
   "isRoundContractErrorRetryable",
   "isRoundPhase",
   "isTerminalRoundStatus",
+  "isTransientKeeperStatusError",
   "nativeXlmSacId",
   "networkDisplayName",
   "parseMainnetManifest",
@@ -127,6 +129,7 @@ const EXPECTED_EXPORTS = [
   "verifyReceipt",
   "verifyReceiptEvents",
   "verifySettledRoundProof",
+  "watchKeeperRound",
 ];
 
 describe("SDK public API snapshot", () => {

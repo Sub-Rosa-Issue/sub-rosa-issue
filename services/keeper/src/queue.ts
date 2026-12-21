@@ -2,15 +2,28 @@ import { normalizeError } from "@sub-rosa/logging/errors";
 // Copyright (c) 2026 Sub Rosa contributors
 import { createLogger } from '@sub-rosa/logging';
 const diagnostics = createLogger("services.keeper.src.queue");
+import * as fs from "fs";
 import {
   KeeperStore,
   normalizeRoundId,
   compareRoundIds,
+  parseLeaseMs,
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
+import {
+  planQueueRepair,
+  DEFAULT_REPAIR_MAX_BYTES,
+  type QueueRepairOptions,
+} from "./queue-repair.js";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
+export {
+  planQueueRepair,
+  type QueueRepairAction,
+  type QueueRepairOptions,
+  type QueueRepairPlan,
+} from "./queue-repair.js";
 
 export interface KeeperQueueOptions {
   contractId?: string;
@@ -153,8 +166,100 @@ Commands:
   remove <roundId>   Remove a round from the queue
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
+  repair-plan [path] [--max-bytes N] [--max-entries N] [--now-ms N]
+                     Dry-run repair plan for a saved queue file (default:
+                     KEEPER_STORE_PATH or .keeper-store.json). Read-only:
+                     prints the plan as JSON and never modifies the file.
+                     Exit 0 = nothing to repair, 2 = plan proposes changes
+                     or manual review, 1 = usage or read error.
 `);
   process.exit(1);
+}
+
+/**
+ * `queue repair-plan`: read a saved queue file read-only (bounded), print
+ * the dry-run repair plan as JSON on stdout, and leave the file byte
+ * identical. Deliberately never constructs KeeperStore, whose loader
+ * renames a corrupted store file. Exit codes: 0 nothing to repair,
+ * 2 plan proposes changes or manual review, 1 usage/read error (JSON on
+ * stderr).
+ */
+function repairPlanCommand(args: string[]): void {
+  const fail = (message: string): void => {
+    process.stderr.write(`${JSON.stringify({ error: message })}\n`);
+    process.exitCode = 1;
+  };
+
+  let storePath: string | undefined;
+  const options: QueueRepairOptions = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--max-bytes" || arg === "--max-entries" || arg === "--now-ms") {
+      const raw = args[++i];
+      const value = raw === undefined ? NaN : Number(raw);
+      if (!Number.isSafeInteger(value) || value < 0 || (arg !== "--now-ms" && value === 0)) {
+        fail(`${arg} requires a positive integer argument`);
+        return;
+      }
+      if (arg === "--max-bytes") options.maxBytes = value;
+      else if (arg === "--max-entries") options.maxEntries = value;
+      else options.nowMs = value;
+    } else if (arg.startsWith("--")) {
+      fail(`unknown option: ${arg}`);
+      return;
+    } else if (storePath === undefined) {
+      storePath = arg;
+    } else {
+      fail(`unexpected extra argument: ${arg}`);
+      return;
+    }
+  }
+  storePath ??= process.env.KEEPER_STORE_PATH || ".keeper-store.json";
+
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(storePath);
+  } catch {
+    fail(`cannot read queue file: ${storePath}`);
+    return;
+  }
+  if (!stat.isFile()) {
+    fail(`queue path is not a file: ${storePath}`);
+    return;
+  }
+
+  // Bounded read: at most maxBytes + 1 bytes, opened read-only.
+  const maxBytes = options.maxBytes ?? DEFAULT_REPAIR_MAX_BYTES;
+  const buffer = Buffer.alloc(maxBytes + 1);
+  let bytesRead = 0;
+  let fd: number;
+  try {
+    fd = fs.openSync(storePath, "r");
+  } catch {
+    fail(`cannot read queue file: ${storePath}`);
+    return;
+  }
+  try {
+    while (bytesRead < buffer.length) {
+      const read = fs.readSync(fd, buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+      if (read === 0) break;
+      bytesRead += read;
+    }
+  } catch {
+    fail(`cannot read queue file: ${storePath}`);
+    return;
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const plan = planQueueRepair(buffer.subarray(0, bytesRead), {
+    ...options,
+    // If the file grew past the bound after stat, bytesRead already proves
+    // it is oversized; otherwise the stat size is the true total.
+    totalByteLength: Math.max(stat.size, bytesRead),
+  });
+  process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+  process.exitCode = plan.summary.hasProposals ? 2 : 0;
 }
 
 function main() {
@@ -164,6 +269,10 @@ function main() {
   }
 
   const cmd = args[0];
+  if (cmd === "repair-plan") {
+    repairPlanCommand(args.slice(1));
+    return;
+  }
   const store = new KeeperStore();
   const contractId = process.env.ROUND_CONTRACT_ID;
   const network = process.env.NETWORK_PASSPHRASE;
