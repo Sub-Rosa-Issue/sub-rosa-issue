@@ -41,6 +41,69 @@
   margin: 0;
 }
 
+/* Privacy-preserving summary */
+.dashboard-summary {
+  max-width: 1200px;
+  margin: 0 auto 1.5rem;
+  padding: 1.25rem 2rem;
+  background: var(--surface-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius);
+}
+
+.dashboard-summary-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.dashboard-summary-header h2 {
+  margin: 0 0 0.25rem;
+  font-family: var(--display);
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.dashboard-summary-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.dashboard-source {
+  padding: 0.25rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.dashboard-source-fixture {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.dashboard-source-live {
+  background: rgba(110, 245, 176, 0.12);
+  color: #6ef5b0;
+}
+
+.dashboard-summary-preview {
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0 0 1rem;
+  padding: 1rem;
+  background: var(--surface-0);
+  border: 1px solid var(--line-0);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
 /* Grid layout */
 .dashboard-grid {
   display: grid;

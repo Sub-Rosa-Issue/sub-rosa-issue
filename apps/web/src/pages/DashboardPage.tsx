@@ -1,7 +1,15 @@
 // Copyright (c) 2026 Sub Rosa contributors
+import { useMemo, useRef } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useDashboardData } from "../hooks/useDashboardData";
 import { LOGO_SRC } from "../lib/chain";
+import {
+  buildDashboardSummary,
+  dashboardSummaryKey,
+  serializeDashboardSummary,
+  serializeDashboardSummaryForDownload,
+  type DashboardSummary,
+} from "../dashboard/snapshot";
 import {
   RoundStatusCard,
   KeeperStatusCard,
@@ -49,9 +57,65 @@ function LoadingState() {
   );
 }
 
+function DashboardSummaryPreview({
+  summary,
+  json,
+  onDownload,
+}: {
+  summary: DashboardSummary;
+  json: string;
+  onDownload: () => void;
+}) {
+  return (
+    <section className="dashboard-summary" aria-labelledby="dashboard-summary-title">
+      <div className="dashboard-summary-header">
+        <div>
+          <h2 id="dashboard-summary-title">Privacy-preserving summary</h2>
+          <p>Public counts and freshness only; addresses, bids and errors are omitted.</p>
+        </div>
+        <span className={`dashboard-source dashboard-source-${summary.source}`}>
+          {summary.source}
+        </span>
+      </div>
+      <pre className="dashboard-summary-preview">{json}</pre>
+      <button type="button" className="secondary-action" onClick={onDownload}>
+        Download JSON
+      </button>
+    </section>
+  );
+}
+
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const { data, loading, error, stale, refetch, snapshot } = useDashboardData();
+  const { data, loading, error, stale, refetch, snapshot, source } = useDashboardData();
+  const summary = useMemo(
+    () => data && !error ? buildDashboardSummary(data, source, stale) : null,
+    [data, error, source, stale],
+  );
+  const summaryJson = useMemo(
+    () => summary ? serializeDashboardSummary(summary) : null,
+    [summary],
+  );
+  const summaryRef = useRef<DashboardSummary | null>(summary);
+  summaryRef.current = summary;
+
+  const downloadSummary = () => {
+    const current = summaryRef.current;
+    if (!current) return;
+    const json = serializeDashboardSummaryForDownload(
+      current,
+      dashboardSummaryKey(current),
+    );
+    if (!json) return;
+
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `sub-rosa-round-${current.round.id}-summary.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
 
   const transition = reduce
     ? { duration: 0 }
@@ -96,6 +160,14 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
       </motion.header>
 
       {stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
+
+      {summary && summaryJson && (
+        <DashboardSummaryPreview
+          summary={summary}
+          json={summaryJson}
+          onDownload={downloadSummary}
+        />
+      )}
 
       {loading && !data ? (
         <LoadingState />

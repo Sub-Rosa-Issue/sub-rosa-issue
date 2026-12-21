@@ -25,7 +25,11 @@ import {
   assertAppraisalSpendAllowed,
   assertBidWithinMandate,
   bidFromAppraisal,
+  MandateCapError,
+  MandateError,
+  remainingAppraisalSpend,
   stroopsToUsdc,
+  usdcToStroops,
   verifySessionMandate,
   type MandateAppraisalQuote,
   type SessionMandate,
@@ -107,6 +111,85 @@ const defaultDependencies: BidderDependencies = {
   sealBid,
 };
 
+export interface MandateAppraisalResult {
+  label: string;
+  suggestedMaxBid: number;
+}
+
+export type MandateBindingRestriction =
+  | "mandate-expired"
+  | "commit-deadline-passed"
+  | "appraisal-spend-exhausted"
+  | "max-bid"
+  | "none";
+
+export interface MandateScenarioPreview {
+  label: string;
+  proposedBidStroops: bigint;
+  permittedBidStroops: bigint;
+  remainingAppraisalAllowanceStroops: bigint;
+  bindingRestriction: MandateBindingRestriction;
+}
+
+export interface PreviewMandateScenariosParams {
+  mandate: SessionMandate;
+  now: number;
+  spentSoFarStroops: bigint;
+  appraisalResults: readonly MandateAppraisalResult[];
+}
+
+/**
+ * Preview independent appraisal scenarios without wallet, payment, sealing or
+ * transaction side effects. Each scenario uses the supplied prior spend.
+ */
+export function previewMandateScenarios({
+  mandate,
+  now,
+  spentSoFarStroops,
+  appraisalResults,
+}: PreviewMandateScenariosParams): MandateScenarioPreview[] {
+  if (!Number.isSafeInteger(now) || now < 0) {
+    throw new MandateError("preview now must be a non-negative safe integer");
+  }
+
+  const remainingAllowance = remainingAppraisalSpend(mandate, spentSoFarStroops);
+  const appraisalPrice = BigInt(mandate.appraisalPriceStroops);
+
+  return appraisalResults.map((result) => {
+    const proposedBid = usdcToStroops(result.suggestedMaxBid);
+    let permittedBid = bidFromAppraisal(result.suggestedMaxBid, mandate).bidValue;
+    let bindingRestriction: MandateBindingRestriction = "none";
+
+    if (now > mandate.expiresAt) {
+      permittedBid = 0n;
+      bindingRestriction = "mandate-expired";
+    } else if (now > mandate.commitDeadline) {
+      permittedBid = 0n;
+      bindingRestriction = "commit-deadline-passed";
+    } else {
+      try {
+        assertAppraisalSpendAllowed(mandate, appraisalPrice, spentSoFarStroops);
+      } catch (error) {
+        if (!(error instanceof MandateCapError)) throw error;
+        permittedBid = 0n;
+        bindingRestriction = "appraisal-spend-exhausted";
+      }
+    }
+
+    if (bindingRestriction === "none" && proposedBid > BigInt(mandate.maxBidStroops)) {
+      bindingRestriction = "max-bid";
+    }
+
+    return {
+      label: result.label,
+      proposedBidStroops: proposedBid,
+      permittedBidStroops: permittedBid,
+      remainingAppraisalAllowanceStroops: remainingAllowance,
+      bindingRestriction,
+    };
+  });
+}
+
 function assertCommitEligible(round: Round, roundId: bigint, clock: Clock): void {
   if (round.status.tag !== "Open") {
     throw new Error(`round ${roundId} is not open for commits (status=${round.status.tag})`);
@@ -168,7 +251,7 @@ const requestBody = JSON.stringify(req);
   const expectedAsset = config.appraisalAsset ?? config.mandate.appraisalAsset;
   const expectedDestination = config.appraisalPayTo ?? config.mandate.appraisalPayTo;
 
-  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC…);
+  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)…`);
   const paidFetch = dependencies.createPaidFetch({
     secret: config.sessionSecret,
     network: config.x402Network ?? "stellar:testnet",

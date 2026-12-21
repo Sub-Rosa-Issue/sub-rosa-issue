@@ -27,7 +27,12 @@ export {
 export {
   runBidderAgent,
   commitErrorCode,
+  previewMandateScenarios,
   type AgentCommitOutcome,
   type BidderAgentConfig,
   type BidderAgentResult,
+  type MandateAppraisalResult,
+  type MandateBindingRestriction,
+  type MandateScenarioPreview,
+  type PreviewMandateScenariosParams,
 } from "./bidder.js";

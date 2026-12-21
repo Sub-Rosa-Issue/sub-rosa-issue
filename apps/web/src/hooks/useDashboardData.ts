@@ -5,7 +5,10 @@ import type { DashboardData } from "../dashboard/types";
 import type { DashboardSnapshot } from "@sub-rosa/sdk";
 import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
 import { assertDashboardData } from "../dashboard/fixture-health-check";
-import { buildDashboardSnapshot } from "../dashboard/snapshot";
+import {
+  buildDashboardSnapshot,
+  type DashboardDataSource,
+} from "../dashboard/snapshot";
 import { useTime } from "../lib/time";
 import { useDrandCountdown } from "./useDrandCountdown";
 
@@ -15,6 +18,7 @@ const LIVE_POLL_INTERVAL_MS = 30 * 1000; // 30 seconds
 export interface UseDashboardDataResult {
   data: DashboardData | null;
   snapshot: DashboardSnapshot | null;
+  source: DashboardDataSource;
   loading: boolean;
   error: string | null;
   stale: boolean;
@@ -50,7 +54,7 @@ export function useDashboardData(): UseDashboardDataResult {
   const endpoint = import.meta.env.VITE_DASHBOARD_ENDPOINT as string | undefined;
   const useFixture = !endpoint?.trim();
 
-  const [state, setState] = useState<Omit<UseDashboardDataResult, "snapshot" | "refetch">>(() => ({
+  const [state, setState] = useState<Omit<UseDashboardDataResult, "snapshot" | "source" | "refetch">>(() => ({
     data: null,
     loading: true,
     error: null,
@@ -155,6 +159,7 @@ export function useDashboardData(): UseDashboardDataResult {
   return {
     ...state,
     snapshot,
+    source: useFixture ? "fixture" : "live",
     refetch: fetchData,
   };
 }
