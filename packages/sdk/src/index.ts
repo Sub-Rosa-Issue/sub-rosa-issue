@@ -178,10 +178,21 @@ export {
 export {
   verifyReceiptEvents,
   RECEIPT_EVENT_ERROR_CODES,
+  createReceiptEventIterator,
+  ReceiptEventConflictError,
+  RepeatedReceiptCursorError,
+  InvalidReceiptEventPageError,
   type ReceiptEventIssue,
   type ReceiptEventErrorCode,
   type ReceiptEventsVerifyOptions,
   type ReceiptEventsVerifyResult,
+  type ReceiptEventPageEntry,
+  type ReceiptEventPage,
+  type ReceiptEventPageFetcher,
+  type ReceiptEventLimitReason,
+  type ReceiptEventIteratorSummary,
+  type ReceiptEventIteratorOptions,
+  type ReceiptEventIterator,
 } from "./receipt-events.js";
 export {
   verifyReceipt,
@@ -211,6 +222,9 @@ export {
   isKeeperRoundActive,
   isKeeperRoundTerminal,
   isKeeperRoundSettlementPending,
+  nextKeeperRoundDeadline,
+  type KeeperDeadlinePhase,
+  type KeeperRoundDeadline,
 } from "./round-status.js";
 
 // Keeper status-API response shapes. Mirror services/keeper/src/status.ts.

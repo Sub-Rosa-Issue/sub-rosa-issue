@@ -110,3 +110,81 @@ passes.
 (`1048576` bytes / 1 MiB, configurable via `maxResponseBytes`) before JSON
 parsing, aborting oversized streams early and throwing
 `StatusResponseTooLargeError` while preserving the configured `timeoutMs`.
+
+### Round deadlines
+
+`nextKeeperRoundDeadline` selects the commit or reveal deadline from one
+`KeeperRoundStatusView` snapshot. Pass the current Unix time in seconds so the
+result is deterministic; a deadline at or before that time is reported as
+`overdue`, independently of `revealReady` (which reflects beacon readiness):
+
+```ts
+import { nextKeeperRoundDeadline, type KeeperRoundStatusView } from "@sub-rosa/sdk";
+
+function status(
+  roundId: string,
+  state: KeeperRoundStatusView["status"],
+  commitDeadline: number | null,
+  revealDeadline: number | null,
+  revealReady = false,
+): KeeperRoundStatusView {
+  return {
+    roundId, status: state, phase: state === "Open" ? "stale-open" : "complete",
+    nextAction: "none", commitDeadline, revealDeadline, revealRound: null,
+    revealReady, commitClosed: false, revealWindowOpen: false, voidableAfter: null,
+    bidderCount: null, revealedCount: null, winner: null, winningValue: null,
+    clearingRule: null, settlement: "none", lastKeeperAction: null, lastError: null,
+    retryCount: 0, updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+const nowSeconds = 1_800_000_000;
+const rounds: KeeperRoundStatusView[] = [
+  status("17", "Open", nowSeconds + 90, nowSeconds + 900),
+  status("18", "Revealing", nowSeconds - 5, nowSeconds - 1),
+  status("19", "Settled", nowSeconds - 10, nowSeconds - 2),
+];
+const schedule = rounds.map((round) => {
+  const deadline = nextKeeperRoundDeadline(round, nowSeconds);
+  return deadline.kind === "deadline" || deadline.kind === "overdue"
+    ? { roundId: round.roundId, kind: deadline.kind, phase: deadline.phase,
+        remainingSeconds: deadline.remainingSeconds, revealReady: deadline.revealReady }
+    : { roundId: round.roundId, kind: deadline.kind };
+});
+console.log(schedule);
+// [{ roundId: "17", kind: "deadline", phase: "commit", remainingSeconds: 90, revealReady: false },
+//  { roundId: "18", kind: "overdue", phase: "reveal", remainingSeconds: 0, revealReady: false },
+//  { roundId: "19", kind: "terminal" }]
+```
+
+### Paginated receipt events
+
+`createReceiptEventIterator` accepts a cursor-based page fetcher, deduplicates
+overlapping records by their stable source ID, and sorts the normalized result
+by ledger then ID. Identical repeats are counted; a repeated ID with a changed
+payload or a cursor cycle throws. Call `cancel()` (or pass an `AbortSignal`) to
+stop a pending fetch. A configured limit is reported in `summary` instead of
+being presented as a complete result:
+
+```ts
+import { createReceiptEventIterator } from "@sub-rosa/sdk";
+
+const pages = [
+  { events: [{ id: "e1", ledger: 10, payload: "created" }],
+    nextCursor: "page-2", hasMore: true },
+  { events: [{ id: "e1", ledger: 10, payload: "created" },
+      { id: "e2", ledger: 11, payload: "commit" }],
+    nextCursor: null, hasMore: false },
+];
+let pageIndex = 0;
+const events = createReceiptEventIterator(async () => pages[pageIndex++]!, {
+  maxPages: 100,
+  maxEvents: 5_000,
+});
+
+for await (const event of events) console.log(event.payload);
+console.log(events.summary);
+// created
+// commit
+// { complete: true, stopReason: null, pagesRead: 2, eventsRead: 3,
+//   eventsYielded: 2, identicalDuplicates: 1 }
+```

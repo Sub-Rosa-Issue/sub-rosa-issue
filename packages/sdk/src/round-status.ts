@@ -96,3 +96,98 @@ export function isKeeperRoundSettlementPending(
   const pending: readonly SettlementIndicator[] = ["pending", "submitted"];
   return (pending as readonly string[]).includes(view.settlement);
 }
+
+export type KeeperDeadlinePhase = "commit" | "reveal";
+
+export type KeeperRoundDeadline =
+  | {
+      kind: "deadline";
+      phase: KeeperDeadlinePhase;
+      deadline: number;
+      remainingSeconds: number;
+      revealReady: boolean;
+    }
+  | {
+      kind: "overdue";
+      phase: KeeperDeadlinePhase;
+      deadline: number;
+      remainingSeconds: 0;
+      revealReady: boolean;
+    }
+  | {
+      kind: "missing-deadline";
+      phase: KeeperDeadlinePhase;
+      remainingSeconds: null;
+      revealReady: boolean;
+    }
+  | {
+      kind: "no-deadline";
+      remainingSeconds: null;
+      revealReady: boolean;
+    }
+  | {
+      kind: "terminal";
+      status: Extract<RoundStatus, "Settled" | "Voided">;
+      remainingSeconds: null;
+      revealReady: boolean;
+    };
+
+/** Select the next actionable deadline from one keeper snapshot. */
+export function nextKeeperRoundDeadline(
+  view: KeeperRoundStatusView,
+  nowSeconds: number,
+): KeeperRoundDeadline {
+  if (!Number.isSafeInteger(nowSeconds) || nowSeconds < 0) {
+    throw new RangeError("nowSeconds must be a non-negative safe integer");
+  }
+
+  if (view.status === "Settled" || view.status === "Voided") {
+    return {
+      kind: "terminal",
+      status: view.status,
+      remainingSeconds: null,
+      revealReady: view.revealReady,
+    };
+  }
+
+  const phase =
+    view.status === "Open"
+      ? "commit"
+      : view.status === "Revealing"
+        ? "reveal"
+        : null;
+  if (phase === null) {
+    return {
+      kind: "no-deadline",
+      remainingSeconds: null,
+      revealReady: view.revealReady,
+    };
+  }
+
+  const deadline =
+    phase === "commit" ? view.commitDeadline : view.revealDeadline;
+  if (deadline === null || !Number.isSafeInteger(deadline) || deadline < 0) {
+    return {
+      kind: "missing-deadline",
+      phase,
+      remainingSeconds: null,
+      revealReady: view.revealReady,
+    };
+  }
+  if (nowSeconds >= deadline) {
+    return {
+      kind: "overdue",
+      phase,
+      deadline,
+      remainingSeconds: 0,
+      revealReady: view.revealReady,
+    };
+  }
+  return {
+    kind: "deadline",
+    phase,
+    deadline,
+    remainingSeconds: deadline - nowSeconds,
+    revealReady: view.revealReady,
+  };
+}

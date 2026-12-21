@@ -103,6 +103,26 @@ These are the **exact** payloads exercised by `src/appraisal-fixtures.test.ts`.
 The fixture names are exported from `src/fixtures/index.ts` for use in other
 packages should they want to assert against the same payloads.
 
+## Generated local examples
+
+`fixtures/appraisal-cases.v1.json` is the versioned catalog for the model
+examples. It includes every supported category, the default attribute scores,
+single-attribute comparisons, and the inclusive 0/100 score boundaries. The
+generator parses every request with `parseAppraisalRequest`, then calls the
+local deterministic model; it does not call the payment or HTTP service.
+
+```bash
+pnpm --filter @sub-rosa/appraisal-api examples
+pnpm --filter @sub-rosa/appraisal-api examples -- --check
+```
+
+The generated [Markdown table](docs/generated/appraisal-examples.md) and
+[structured JSON](docs/generated/appraisal-examples.json) share those exact
+model results. Check mode reports changed case IDs and never rewrites either
+file. Supported category multipliers are `grant`, `rfp`, `bounty`, `spectrum`,
+`procurement`, and `collectible`; an unknown category continues to use the
+neutral multiplier.
+
 ## Validation rules (stable)
 
 The validator returns **human-displayable** error strings. Treat them as part
