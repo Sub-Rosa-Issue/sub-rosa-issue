@@ -106,6 +106,32 @@ passes.
 
 ## Keeper status client
 
+Multiple rounds can be loaded with bounded concurrency and duplicate round ids
+are fetched once:
+
+```ts
+const outcomes = await client.getRounds([1, 2, 1, 3], {
+  concurrency: 2,
+  timeoutMs: 2500,
+  signal,
+});
+// [fulfilled/rejected outcomes follow [1, 2, 1, 3] input order]
+```
+
+## Local release manifest check
+
+`release-manifest:check` resolves declared `files`, `artifacts`, or `references`
+entries under an explicit fixture directory and performs no network access:
+
+```bash
+pnpm --filter @sub-rosa/sdk release-manifest:check -- \
+  --manifest ./release-manifest.json --fixture ./release-fixture
+# ok
+```
+
+A mismatch is printed as `kind<TAB>portable/path<TAB>message` and exits 1;
+usage errors exit 2.
+
 `KeeperStatusClient` caps status response bodies at `MAX_STATUS_RESPONSE_BYTES`
 (`1048576` bytes / 1 MiB, configurable via `maxResponseBytes`) before JSON
 parsing, aborting oversized streams early and throwing
