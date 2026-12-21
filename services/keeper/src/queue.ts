@@ -6,11 +6,35 @@ import {
   KeeperStore,
   normalizeRoundId,
   compareRoundIds,
+  parseLeaseMs,
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
+import {
+  KeeperQueueQueryError,
+  formatQueuedWorkJson,
+  formatQueuedWorkText,
+  inspectQueuedWork,
+} from "./queue-inspect.js";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
+export {
+  KeeperQueueQueryError,
+  DEFAULT_INSPECT_PAGE_SIZE,
+  MAX_INSPECT_PAGE_SIZE,
+  formatQueuedWorkJson,
+  formatQueuedWorkText,
+  inspectQueuedWork,
+  type InspectQueuedWorkOptions,
+  type KeeperQueueRoundState,
+  type KeeperQueueStep,
+  type QueuedWorkGroup,
+  type QueuedWorkItem,
+  type QueuedWorkLeaseMetadata,
+  type QueuedWorkPage,
+  type QueuedWorkRetryMetadata,
+  type QueuedWorkSelection,
+} from "./queue-inspect.js";
 
 export interface KeeperQueueOptions {
   contractId?: string;
@@ -153,6 +177,9 @@ Commands:
   remove <roundId>   Remove a round from the queue
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
+  inspect <round|all> [--limit N] [--cursor TOKEN] [--json]
+                     Read-only inspection of queued work for a round
+                     (comma-separated round ids are allowed)
 `);
   process.exit(1);
 }
@@ -164,10 +191,26 @@ function main() {
   }
 
   const cmd = args[0];
-  const store = new KeeperStore();
   const contractId = process.env.ROUND_CONTRACT_ID;
   const network = process.env.NETWORK_PASSPHRASE;
   const owner = process.env.KEEPER_OWNER?.trim() || `queue-cli-${process.pid}`;
+
+  if (cmd === "inspect") {
+    const inspectArgs = parseInspectArgs(args.slice(1));
+    const page = inspectQueuedWork({
+      rounds: inspectArgs.rounds,
+      pageSize: inspectArgs.pageSize,
+      cursor: inspectArgs.cursor,
+    });
+    process.stdout.write(
+      inspectArgs.json
+        ? `${formatQueuedWorkJson(page)}\n`
+        : formatQueuedWorkText(page),
+    );
+    return;
+  }
+
+  const store = new KeeperStore();
 
   if (cmd === "add") {
     const rawRoundId = args[1];
@@ -245,6 +288,63 @@ function main() {
     diagnostics.error("unknown-command", `Unknown command: ${cmd}`);
     usage();
   }
+}
+
+interface ParsedInspectArgs {
+  rounds: "all" | string[];
+  pageSize?: number;
+  cursor?: string;
+  json: boolean;
+}
+
+function parseInspectArgs(args: string[]): ParsedInspectArgs {
+  let rawSelection: string | undefined;
+  let pageSize: number | undefined;
+  let cursor: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--limit") {
+      const value = args[i + 1];
+      if (value === undefined) {
+        throw new KeeperQueueQueryError("--limit requires a value");
+      }
+      i += 1;
+      pageSize = Number(value);
+      if (!Number.isInteger(pageSize)) {
+        throw new KeeperQueueQueryError(
+          `--limit must be an integer, got ${JSON.stringify(value)}`,
+        );
+      }
+    } else if (arg === "--cursor") {
+      const value = args[i + 1];
+      if (value === undefined) {
+        throw new KeeperQueueQueryError("--cursor requires a value");
+      }
+      i += 1;
+      cursor = value;
+    } else if (arg.startsWith("--")) {
+      throw new KeeperQueueQueryError(`unknown option: ${arg}`);
+    } else if (rawSelection === undefined) {
+      rawSelection = arg;
+    } else {
+      throw new KeeperQueueQueryError(`unexpected argument: ${arg}`);
+    }
+  }
+
+  if (rawSelection === undefined || rawSelection.trim() === "") {
+    throw new KeeperQueueQueryError(
+      "missing round selection: pass a round id, comma-separated round ids, or 'all'",
+    );
+  }
+  const rounds =
+    rawSelection.trim() === "all"
+      ? "all"
+      : rawSelection.split(",").map((part) => part.trim());
+  return { rounds, pageSize, cursor, json };
 }
 
 const isCli =

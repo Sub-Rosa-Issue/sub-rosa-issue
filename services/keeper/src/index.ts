@@ -108,3 +108,25 @@ export {
   type ResumeCheckpointParams,
   type RunWatchLoopParams,
 } from "./watch-loop.js";
+export {
+  DEFAULT_INSPECT_PAGE_SIZE,
+  MAX_INSPECT_PAGE_SIZE,
+  formatQueuedWorkJson,
+  formatQueuedWorkText,
+  inspectQueuedWork,
+  KeeperQueueQueryError,
+  type InspectQueuedWorkOptions,
+  type KeeperQueueRoundState,
+  type KeeperQueueStep,
+  type QueuedWorkGroup,
+  type QueuedWorkItem,
+  type QueuedWorkLeaseMetadata,
+  type QueuedWorkPage,
+  type QueuedWorkRetryMetadata,
+  type QueuedWorkSelection,
+} from "./queue-inspect.js";
+export {
+  readStoreSnapshot,
+  type StoreSnapshot,
+  type StoredRoundRecord,
+} from "./store.js";

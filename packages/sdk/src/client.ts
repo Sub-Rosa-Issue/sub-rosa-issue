@@ -59,6 +59,10 @@ import {
   SubRosaTimeoutError,
   SubRosaTransactionError,
 } from "./errors.js";
+import {
+  formatSubRosaError,
+  type PublicDiagnostic,
+} from "./diagnostics.js";
 import { normalizeRoundId, normalizeSorobanContractId } from "./ids.js";
 import {
   assertEndpointTransportSecurity,
@@ -304,6 +308,15 @@ export class SubRosaClient {
   /** The configured passkey session binding, if any. */
   get session(): PasskeySessionBinding | undefined {
     return this.#session;
+  }
+
+  /**
+   * Format an error from any client flow (preflight failure, submission,
+   * configuration, or transport) into one public diagnostic shape. Equivalent
+   * to the exported `formatSubRosaError` helper and safe to serialize.
+   */
+  formatError(error: unknown): PublicDiagnostic {
+    return formatSubRosaError(error);
   }
 
   #requireSource(role: string): string {
@@ -615,10 +628,14 @@ export class SubRosaClient {
       ) {
         throw error;
       }
+      const classified = classifyPreflightBuildError(operation, error);
+      // Keep the thrown preflight error, and make the diagnostic available
+      // through the same formatter used by the submission flow.
       return {
         ok: false,
         operation,
-        error: classifyPreflightBuildError(operation, error),
+        error: classified,
+        diagnostic: this.formatError(classified),
       };
     }
   }

@@ -53,6 +53,15 @@ export type {
   SubRosaPreflightErrorParams,
   TimeoutErrorParams,
 } from "./errors.js";
+export {
+  formatSubRosaError,
+  serializeDiagnostic,
+  sanitizeDiagnosticText,
+  type PublicDiagnostic,
+  type PublicDiagnosticCategory,
+  type PublicDiagnosticDetails,
+  type SerializedPublicDiagnostic,
+} from "./diagnostics.js";
 
 // Escrow conservation: the off-chain mirror of the contract's
 // EscrowNotConserved guard (issue #374).

@@ -110,3 +110,66 @@ passes.
 (`1048576` bytes / 1 MiB, configurable via `maxResponseBytes`) before JSON
 parsing, aborting oversized streams early and throwing
 `StatusResponseTooLargeError` while preserving the configured `timeoutMs`.
+
+## Error diagnostics
+
+Use `formatSubRosaError(error)` to map contract, preflight, configuration,
+network, transaction, and transport errors to one stable public shape. Unknown
+errors and unmapped contract codes fall back to `category: "unknown"`. The
+original error chain stays available locally on the non-enumerable `cause`
+property. Serialized output (`JSON.stringify` or `serializeDiagnostic`) only
+contains allow-listed fields and redacts secret keys, URL credentials, and
+authorization values.
+
+Both client flows format errors the same way:
+
+```ts
+import {
+  formatSubRosaError,
+  serializeDiagnostic,
+  SubRosaClient,
+} from "@sub-rosa/sdk";
+
+// Flow 1: preflight failures carry a diagnostic beside the typed error.
+const preflight = await client.preflightSettle(1n);
+if (!preflight.ok) {
+  console.log(JSON.stringify(preflight.diagnostic, null, 2));
+}
+
+// Flow 2: thrown submission errors use the same formatter.
+try {
+  await client.settle(1n);
+} catch (error) {
+  const diagnostic = formatSubRosaError(error); // or client.formatError(error)
+  console.log(JSON.stringify(serializeDiagnostic(diagnostic), null, 2));
+}
+```
+
+Reproducible example with expected output:
+
+```ts
+import { formatSubRosaError, SubRosaPreflightError } from "@sub-rosa/sdk";
+
+const error = new SubRosaPreflightError({
+  kind: "contract_error",
+  operation: "settle",
+  message: "Contract rejected call: NotCleared",
+  contractErrorCode: 17,
+  contractErrorMessage: "NotCleared",
+});
+
+console.log(JSON.stringify(formatSubRosaError(error), null, 2));
+```
+
+```json
+{
+  "category": "contract_error",
+  "code": "CONTRACT_NOT_CLEARED",
+  "name": "SubRosaPreflightError",
+  "message": "Contract rejected call: NotCleared",
+  "retryable": true,
+  "operation": "settle",
+  "contractErrorCode": 17,
+  "contractErrorMessage": "NotCleared"
+}
+```
