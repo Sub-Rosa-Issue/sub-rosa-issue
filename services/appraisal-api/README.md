@@ -153,6 +153,110 @@ pnpm appraisal:e2e     # x402 handshake + on-chain settlement
 
 The default adapter is `createMemoryQuoteRateLimiter`: a fixed window of 30 quotes per 60 seconds per client address, retaining at most 1,000 keys. It is for a single development process. Production should pass `quoteRateLimiter` on `buildAppraisalServer` with an implementation of `QuoteRateLimiter` backed by a shared store. The interface is `take(key, nowMs) -> { allowed, retryAfterMs }`.
 
+## Offline calibration report
+
+`buildCalibrationReport` compares the current `appraise()` function against a
+labeled local dataset. It is pure and offline: no HTTP, RPC, payment quote, or
+paid request is made. Every report states `paidRequests: 0` and
+`networkRequests: 0`, in text and JSON output.
+
+### Dataset shape
+
+```json
+{
+  "rows": [
+    {
+      "id": "grant-42",
+      "group": "grant",
+      "expected": 121.42,
+      "request": {
+        "itemRef": "sub-rosa://grant/42",
+        "basePrice": 100,
+        "category": "grant",
+        "attributes": { "quality": 80, "demand": 60, "scarcity": 40, "risk": 20 }
+      }
+    }
+  ]
+}
+```
+
+- `id`: required non-empty string, at most 256 characters.
+- `group`: optional non-empty string, at most 64 characters. If omitted, the
+  request `category` is used, then `uncategorized`.
+- `expected`: labeled expected fair value in USDC. Must be finite, `>= 0`
+  (zero is valid), and `<= 1000000000`. Values are rounded half up to cents.
+- `request`: validated by `parseAppraisalRequest` (closed schema, length caps,
+  attribute clamping) and priced by `appraise()`.
+- Unknown row or top-level keys are rejected. At most 1000 rows are evaluated;
+  extra rows are excluded with `row_limit_exceeded`.
+
+Malformed rows do not fail the report. They are listed in `excluded` with the
+row index, optional valid `id`, a stable `reason`, and a message that never
+echoes submitted values. Evaluated rows and exclusions always add up to
+`totalRows`.
+
+### Units, errors, and rounding
+
+All monetary values are USDC at 0.01 precision. Row errors are computed in
+exact integer cents:
+
+- `signedErrorUsdc = predicted - expected` (positive means the model
+  overestimates).
+- `absoluteErrorUsdc = |signedError|`.
+- Summary means (`meanSignedErrorUsdc`, `meanAbsoluteErrorUsdc`) are rounded
+  half away from zero to the nearest cent. `maxAbsoluteErrorUsdc` is exact.
+
+Each group summary also counts `overestimates`, `underestimates`, and
+`exactMatches`. Group keys are sorted by code-point order, so output is
+independent of locale and input group order. The overall summary covers all
+evaluated rows, and its means are `null` (text: `n/a`) when no rows were
+evaluated.
+
+### Reproducible example
+
+The sample dataset is `src/fixtures/calibration-sample.json` (3 valid rows and
+1 malformed row):
+
+```bash
+pnpm --filter @sub-rosa/appraisal-api calibration src/fixtures/calibration-sample.json --format text
+```
+
+Expected output:
+
+```text
+Appraisal pricing calibration report
+model: subrosa-appraisal/v1
+rounding: amounts in USDC at 0.01 precision; expected values rounded half up to cents; row errors in exact cents; summary means rounded half away from zero to cents
+paid requests: 0
+network requests: 0
+rows: total=4 evaluated=3 excluded=1
+
+Evaluated rows:
+  #0 grant-42 [grant] expected_usdc=121.42 predicted_usdc=121.42 signed_error_usdc=0.00 absolute_error_usdc=0.00
+  #1 spectrum-7 [spectrum] expected_usdc=180.00 predicted_usdc=200.00 signed_error_usdc=20.00 absolute_error_usdc=20.00
+  #2 zero-baseline [grant] expected_usdc=0.00 predicted_usdc=80.00 signed_error_usdc=80.00 absolute_error_usdc=80.00
+
+Group summaries:
+  grant: count=2 mean_signed_error_usdc=40.00 mean_absolute_error_usdc=40.00 max_absolute_error_usdc=80.00 overestimates=1 underestimates=0 exact_matches=1
+  spectrum: count=1 mean_signed_error_usdc=20.00 mean_absolute_error_usdc=20.00 max_absolute_error_usdc=20.00 overestimates=1 underestimates=0 exact_matches=0
+
+Overall:
+  count=3 mean_signed_error_usdc=33.33 mean_absolute_error_usdc=33.33 max_absolute_error_usdc=80.00 overestimates=2 underestimates=0 exact_matches=1
+
+Excluded rows:
+  #3 bad-base-price invalid_request: request: basePrice must be a finite number > 0
+```
+
+Use `--format json` for the same report as stable, 2-space indented JSON:
+
+```bash
+pnpm --filter @sub-rosa/appraisal-api calibration src/fixtures/calibration-sample.json --format json
+```
+
+The module exports `buildCalibrationReport`, `formatCalibrationReportText`, and
+`formatCalibrationReportJson` from `@sub-rosa/appraisal-api` for programmatic
+use.
+
 ## Determinism
 
 The valuation is a pure function of `(itemRef, basePrice, category, attributes)`.

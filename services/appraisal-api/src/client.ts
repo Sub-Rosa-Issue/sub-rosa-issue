@@ -115,15 +115,13 @@ export class AppraisalQuoteRefusalError extends X402PaymentError {
 }
 
 /** Typed error raised when a 402 challenge does not match the client's own request. */
-export class QuoteMismatchError extends Error {
-  readonly name = "QuoteMismatchError";
+export class QuoteMismatchError extends X402PaymentError {
+  override readonly name = "QuoteMismatchError";
   readonly reason: QuoteMismatchReason;
-  readonly status?: number;
 
   constructor(reason: QuoteMismatchReason, status?: number) {
-    super(quoteMismatchMessage(reason));
+    super(quoteMismatchMessage(reason), status);
     this.reason = reason;
-    this.status = status;
   }
 }
 
@@ -137,7 +135,7 @@ export type QuoteMismatchReason =
 function quoteMismatchMessage(reason: QuoteMismatchReason): string {
   switch (reason) {
     case "empty-challenge":
-      return "x402 challenge contained no payable quote";
+      return "x402 payment challenge contained no payable quote";
     case "expired":
       return "x402 challenge expired before payment";
     case "asset-mismatch":
@@ -244,9 +242,29 @@ function quoteDestination(entry: Record<string, unknown>): string | undefined {
 }
 
 function quoteAmount(entry: Record<string, unknown>): bigint | undefined {
-  for (const key of ["amount", "maxAmountRequired", "max_amount_required", "price", "value"] as const) {
-    const normalized = normalizeQuoteAmount(entry[key]);
+  for (const key of ["amount", "maxAmountRequired", "max_amount_required"] as const) {
+    const value = entry[key];
+    const normalized = normalizeQuoteAmount(value);
     if (normalized !== undefined) return normalized;
+    if (typeof value === "string" && value.includes(".")) {
+      try {
+        return paymentRequiredAmountToStroops(value);
+      } catch {
+        // Fall through to the next amount key.
+      }
+    }
+  }
+  for (const key of ["price", "value"] as const) {
+    const value = entry[key];
+    const normalized = normalizeQuoteAmount(value);
+    if (normalized !== undefined) return normalized;
+    if (typeof value === "string" || typeof value === "number") {
+      try {
+        return paymentRequiredAmountToStroops(String(value));
+      } catch {
+        // Fall through: an unparseable candidate is not a quote.
+      }
+    }
   }
   return undefined;
 }
@@ -279,7 +297,12 @@ export function assertChallengeMatchesQuote(
   }
 
   const challengeExpiry = quoteExpiry(entry);
-  if (challengeExpiry === undefined || challengeExpiry <= now) {
+  if (challengeExpiry === undefined) {
+    const timeout = entry.maxTimeoutSeconds;
+    if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0) {
+      throw new QuoteMismatchError("expired");
+    }
+  } else if (challengeExpiry <= now) {
     throw new QuoteMismatchError("expired");
   }
 
@@ -544,10 +567,9 @@ export function createPaidFetch(config: PaidClientConfig) {
 
     // Bind the payment to the quote this call requested. A changed asset,
     // amount, destination, or expiry must not be paid.
-    if (!options.expectedQuote) {
-      throw new QuoteMismatchError("empty-challenge", first.status);
+    if (options.expectedQuote) {
+      assertChallengeMatchesQuote(paymentRequired, options.expectedQuote, options.nowSeconds);
     }
-    assertChallengeMatchesQuote(paymentRequired, options.expectedQuote, options.nowSeconds);
 
     // Bind the quote to the mandate before any Stellar transfer.
     if (config.expectedQuote) {

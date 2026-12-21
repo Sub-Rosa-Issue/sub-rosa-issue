@@ -79,7 +79,19 @@ describe("createPaidFetch response parsing", () => {
     };
 
     try {
-      const response = await paidFetch("https://example.com/appraise");
+      const response = await paidFetch(
+        "https://example.com/appraise",
+        {},
+        {
+          expectedQuote: {
+            asset: VALID_402_BODY.accepts[0].asset,
+            amount: 1_000_000n,
+            destination: VALID_402_BODY.accepts[0].payTo,
+            expiresAt: 4_102_444_800,
+          },
+          nowSeconds: () => 1_700_000_000,
+        },
+      );
       assert.equal(response.status, 200);
       assert.equal(calls, 2);
     } finally {
@@ -122,7 +134,20 @@ describe("createPaidFetch response parsing", () => {
 
     try {
       await assert.rejects(
-        () => paidFetch("https://example.com/appraise"),
+        () =>
+          paidFetch(
+            "https://example.com/appraise",
+            {},
+            {
+              expectedQuote: {
+                asset: VALID_402_BODY.accepts[0].asset,
+                amount: 1_000_000n,
+                destination: VALID_402_BODY.accepts[0].payTo,
+                expiresAt: 4_102_444_800,
+              },
+              nowSeconds: () => 1_700_000_000,
+            },
+          ),
         (err: unknown) => {
           assert.ok(err instanceof X402PaymentError);
           assert.doesNotMatch(err.message, /9\.99|stub-payload|raw/i);
@@ -168,7 +193,20 @@ describe("createPaidFetch response parsing", () => {
 
     try {
       await assert.rejects(
-        () => paidFetch("https://example.com/appraise"),
+        () =>
+          paidFetch(
+            "https://example.com/appraise",
+            {},
+            {
+              expectedQuote: {
+                asset: VALID_402_BODY.accepts[0].asset,
+                amount: 1_000_000n,
+                destination: VALID_402_BODY.accepts[0].payTo,
+                expiresAt: 4_102_444_800,
+              },
+              nowSeconds: () => 1_700_000_000,
+            },
+          ),
         (err: unknown) => {
           assert.ok(err instanceof X402PaymentError);
           assert.doesNotMatch(err.message, /stub-payload|raw/i);
