@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sub Rosa contributors
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shortAddr, shortHash, usdc, phaseIcon } from "./format";
+import { formatAge, shortAddr, shortHash, usdc, phaseIcon } from "./format";
 
 for (const { name, format, width, overhead } of [
   { name: "shortAddr", format: shortAddr, width: 6, overhead: 3 },
@@ -36,4 +36,14 @@ test("phaseIcon maps every supported phase", () => {
   assert.equal(phaseIcon("done"), "✓");
   assert.equal(phaseIcon("active"), "●");
   assert.equal(phaseIcon("pending"), "○");
+});
+
+test("formatAge picks a coarse unit and pluralizes it", () => {
+  assert.equal(formatAge(0), "less than a minute ago");
+  assert.equal(formatAge(59_999), "less than a minute ago");
+  assert.equal(formatAge(60_000), "1 minute ago");
+  assert.equal(formatAge(59 * 60_000), "59 minutes ago");
+  assert.equal(formatAge(60 * 60_000), "1 hour ago");
+  assert.equal(formatAge(47 * 3_600_000), "1 day ago");
+  assert.equal(formatAge(48 * 3_600_000), "2 days ago");
 });

@@ -2,6 +2,7 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { useDashboardData } from "../hooks/useDashboardData";
 import { LOGO_SRC } from "../lib/chain";
+import { formatAge } from "../lib/format";
 import {
   RoundStatusCard,
   KeeperStatusCard,
@@ -11,31 +12,71 @@ import {
   DashboardErrorState,
 } from "../components/dashboard";
 
-function StaleBanner({ fetchedAt }: { fetchedAt: string }) {
+function BannerIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+/** When the displayed data was fetched, both relative and absolute. */
+function DataAge({ fetchedAt, ageMs }: { fetchedAt: string; ageMs: number | null }) {
+  if (ageMs === null) return <span>Data age unknown.</span>;
   const formatted = new Intl.DateTimeFormat(undefined, {
     dateStyle: "short",
     timeStyle: "short",
   }).format(Date.parse(fetchedAt));
   return (
+    <span>
+      {`Last fetched ${formatAge(ageMs)} (${formatted}).`}
+    </span>
+  );
+}
+
+function StaleBanner({ fetchedAt, ageMs }: { fetchedAt: string; ageMs: number | null }) {
+  return (
     <div className="dashboard-stale-banner">
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <circle cx="12" cy="12" r="10" />
-        <line x1="12" y1="8" x2="12" y2="12" />
-        <line x1="12" y1="16" x2="12.01" y2="16" />
-      </svg>
-      <span>
-        Data may be stale. Last fetched:{" "}
-        {formatted}
-      </span>
+      <BannerIcon />
+      <span>Data may be stale.</span>
+      <DataAge fetchedAt={fetchedAt} ageMs={ageMs} />
+    </div>
+  );
+}
+
+function OutageBanner({
+  fetchedAt,
+  ageMs,
+  retrying,
+  onRetry,
+}: {
+  fetchedAt: string;
+  ageMs: number | null;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="dashboard-stale-banner">
+      <BannerIcon />
+      {/* Only the fixed message is an alert, so the ticking age is not re-announced. */}
+      <span role="alert">Refresh failed. Showing the last successful data.</span>
+      <DataAge fetchedAt={fetchedAt} ageMs={ageMs} />
+      <button type="button" className="secondary-action compact" onClick={onRetry}>
+        {retrying ? "Retrying..." : "Retry now"}
+      </button>
     </div>
   );
 }
@@ -51,7 +92,7 @@ function LoadingState() {
 
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const { data, loading, error, stale, refetch, snapshot } = useDashboardData();
+  const { data, loading, error, stale, ageMs, refetch, snapshot } = useDashboardData();
 
   const transition = reduce
     ? { duration: 0 }
@@ -95,12 +136,21 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <p>Real-time keeper actions and settlement status</p>
       </motion.header>
 
-      {stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
+      {data && error ? (
+        <OutageBanner
+          fetchedAt={data.meta.fetchedAt}
+          ageMs={ageMs}
+          retrying={loading}
+          onRetry={refetch}
+        />
+      ) : data && stale ? (
+        <StaleBanner fetchedAt={data.meta.fetchedAt} ageMs={ageMs} />
+      ) : null}
 
-      {loading && !data ? (
+      {!data && error ? (
+        <DashboardErrorState error={error} retrying={loading} onRetry={refetch} />
+      ) : !data && loading ? (
         <LoadingState />
-      ) : error ? (
-        <DashboardErrorState error={error} onRetry={refetch} />
       ) : !data ? (
         <DashboardEmptyState />
       ) : (
