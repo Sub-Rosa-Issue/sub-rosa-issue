@@ -13,6 +13,8 @@ const EXPECTED_EXPORTS = [
   "ERROR_ROUND_STATUSES",
   "ESCROW_PAGE_SIZE",
   "ESCROW_MAX_BIDDERS",
+  "describeEscrowConservation",
+  "renderEscrowConservationText",
   "KeeperStatusClient",
   "KeeperStatusTimeoutError",
   "MAINNET_ARTIFACTS",

@@ -70,6 +70,17 @@ export {
   type EscrowConservationTotals,
   type ProveEscrowConservationOptions,
 } from "./conservation.js";
+// Operator-facing explanation of a conservation report (issue #722).
+export {
+  describeEscrowConservation,
+  renderEscrowConservationText,
+  type DescribeEscrowConservationOptions,
+  type EscrowAmountView,
+  type EscrowConservationVerdict,
+  type EscrowConservationView,
+  type EscrowIssueCategory,
+  type EscrowIssueGroupView,
+} from "./conservation-report.js";
 export {
   MAINNET_NETWORK_PASSPHRASE,
   assertEndpointTransportSecurity,
