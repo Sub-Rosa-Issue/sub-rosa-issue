@@ -31,6 +31,78 @@ import {
   type SessionMandate,
 } from "./mandate.js";
 
+export type AppraisalTimingStatus = "started" | "completed" | "timeout" | "failed";
+
+export interface AppraisalTimingEvent {
+  status: AppraisalTimingStatus;
+  durationMs?: number;
+}
+
+export interface AppraisalLatencySummary {
+  version: 1;
+  samples: number;
+  completed: number;
+  incomplete: number;
+  timeouts: number;
+  durationRangesMs: Record<"<100" | "100-499" | "500-999" | "1000-2499" | ">=2500", number>;
+  maxDurationMs: number | null;
+}
+
+export class AppraisalLatencyReducer {
+  private readonly records: Array<{ durationMs?: number; timedOut: boolean; complete: boolean }> = [];
+  constructor(private readonly limit = 1000) {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("latency reducer limit must be positive");
+  }
+  record(event: AppraisalTimingEvent): void {
+    const complete = event.status === "completed";
+    const timedOut = event.status === "timeout";
+    if (event.status === "started") return;
+    const durationMs =
+      typeof event.durationMs === "number" && Number.isFinite(event.durationMs) && event.durationMs >= 0
+        ? Math.floor(event.durationMs)
+        : undefined;
+    this.records.push({ durationMs, timedOut, complete });
+    if (this.records.length > this.limit) this.records.shift();
+  }
+  summarize(): AppraisalLatencySummary {
+    const ranges: AppraisalLatencySummary["durationRangesMs"] = {
+      "<100": 0,
+      "100-499": 0,
+      "500-999": 0,
+      "1000-2499": 0,
+      ">=2500": 0,
+    };
+    let completed = 0;
+    let incomplete = 0;
+    let timeouts = 0;
+    let maxDurationMs: number | null = null;
+    for (const record of this.records) {
+      if (record.complete) completed++;
+      else incomplete++;
+      if (record.timedOut) timeouts++;
+      if (record.durationMs !== undefined) {
+        maxDurationMs = maxDurationMs === null ? record.durationMs : Math.max(maxDurationMs, record.durationMs);
+        if (record.durationMs < 100) ranges["<100"]++;
+        else if (record.durationMs < 500) ranges["100-499"]++;
+        else if (record.durationMs < 1000) ranges["500-999"]++;
+        else if (record.durationMs < 2500) ranges["1000-2499"]++;
+        else ranges[">=2500"]++;
+      }
+    }
+    return { version: 1, samples: this.records.length, completed, incomplete, timeouts, durationRangesMs: ranges, maxDurationMs };
+  }
+}
+
+export function createAppraisalLatencyReducer(limit = 1000): AppraisalLatencyReducer {
+  return new AppraisalLatencyReducer(limit);
+}
+
+export function summarizeAppraisalLatency(events: readonly AppraisalTimingEvent[], limit = 1000): AppraisalLatencySummary {
+  const reducer = createAppraisalLatencyReducer(limit);
+  for (const event of events) reducer.record(event);
+  return reducer.summarize();
+}
+
 export interface BidderAgentConfig {
   mandate: SessionMandate;
   sessionSecret: string;
@@ -52,6 +124,12 @@ export interface BidderAgentConfig {
   drand?: DrandClient;
   log?: (msg: string) => void;
   clock?: Clock;
+  /** Optional monotonic clock for appraisal boundary timing. */
+  appraisalClock?: Clock;
+  /** Optional observer for secret-free appraisal timing boundaries. */
+  appraisalTimingSink?: (event: AppraisalTimingEvent) => void;
+  /** Optional appraisal call timeout in milliseconds. */
+  appraisalTimeoutMs?: number;
   /**
    * Observes the SDK commit call. Emits `pending` right before the SDK call,
    * then exactly one of `committed` (the SDK call resolved) or `failed`.
@@ -168,7 +246,7 @@ const requestBody = JSON.stringify(req);
   const expectedAsset = config.appraisalAsset ?? config.mandate.appraisalAsset;
   const expectedDestination = config.appraisalPayTo ?? config.mandate.appraisalPayTo;
 
-  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC…);
+  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)…`);
   const paidFetch = dependencies.createPaidFetch({
     secret: config.sessionSecret,
     network: config.x402Network ?? "stellar:testnet",
@@ -180,11 +258,44 @@ const requestBody = JSON.stringify(req);
       nowSeconds: clock.nowSeconds(),
     },
   });
-  const paid = await paidFetch<{ appraisal: Appraisal; quote?: MandateAppraisalQuote }>(config.appraisalUrl, {
+  const appraisalClock = config.appraisalClock ?? clock;
+  const timingSink = config.appraisalTimingSink;
+  const timingStart = appraisalClock.nowMs();
+  timingSink?.({ status: "started" });
+  let timedOut = false;
+  const call = paidFetch<{ appraisal: Appraisal; quote?: MandateAppraisalQuote }>(config.appraisalUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: requestBody,
   });
+  let paid: Awaited<typeof call>;
+  try {
+    if (config.appraisalTimeoutMs !== undefined) {
+      if (!Number.isFinite(config.appraisalTimeoutMs) || config.appraisalTimeoutMs < 1) {
+        throw new Error("appraisal timeout must be a positive milliseconds value");
+      }
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          timedOut = true;
+          reject(new Error("appraisal timed out"));
+        }, config.appraisalTimeoutMs);
+      });
+      paid = await Promise.race([call, timeout]).finally(() => {
+        if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+      });
+    } else {
+      paid = await call;
+    }
+  } catch (error) {
+    const durationMs = Math.max(0, Math.floor(appraisalClock.nowMs() - timingStart));
+    timingSink?.(timedOut
+      ? { status: "timeout", durationMs }
+      : { status: "failed", durationMs });
+    throw error;
+  }
+  const durationMs = Math.max(0, Math.floor(appraisalClock.nowMs() - timingStart));
+  timingSink?.({ status: paid.status === 200 ? "completed" : "failed", durationMs });
   if (paid.status !== 200 || !paid.body.appraisal) {
     throw new Error("appraisal failed", { cause: normalizeError(paid.body, { status: paid.status }) });
   }

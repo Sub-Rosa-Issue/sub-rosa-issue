@@ -3,6 +3,7 @@ import { createLogger, type Logger } from '@sub-rosa/logging';
 const diagnostics = createLogger("services.agent.src.write-demo-trace");
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import type { AppraisalLatencySummary } from "./bidder.js";
 
 export interface DemoTracePayload {
   meta: {
@@ -70,10 +71,25 @@ export interface DemoTracePayload {
     publicHex: string;
     blobs: Record<string, string>;
   };
+  appraisalLatency?: AppraisalLatencySummary;
 }
 
 const repoPath = (path: string) =>
   path.startsWith("/") ? path : resolve(process.cwd(), "../..", path);
+
+export function appraisalLatencyJson(summary: AppraisalLatencySummary): string {
+  return JSON.stringify(summary, null, 2);
+}
+
+export function appraisalLatencyText(summary: AppraisalLatencySummary): string {
+  const ranges = summary.durationRangesMs;
+  return [
+    `Appraisal latency summary (v${summary.version})`,
+    `samples=${summary.samples} completed=${summary.completed} incomplete=${summary.incomplete} timeouts=${summary.timeouts}`,
+    `<100ms=${ranges["<100"]} 100-499ms=${ranges["100-499"]} 500-999ms=${ranges["500-999"]} 1000-2499ms=${ranges["1000-2499"]} >=2500ms=${ranges[">=2500"]}`,
+    `max=${summary.maxDurationMs === null ? "n/a" : `${summary.maxDurationMs}ms`}`,
+  ].join("\n");
+}
 
 export async function writeDemoTrace(
   path: string,

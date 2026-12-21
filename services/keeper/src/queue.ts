@@ -8,7 +8,11 @@ import {
   compareRoundIds,
   type RoundIdInput,
   type WatchedRound,
+  type CompletedArchiveOptions,
+  type CompletedArchiveExport,
 } from "./store.js";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
 
@@ -140,6 +144,32 @@ export class KeeperQueue {
 
   public inFlightCount(): number {
     return this.inFlightRoundIds.size;
+  }
+
+  public exportCompleted(options: CompletedArchiveOptions): CompletedArchiveExport {
+    return this.store.exportCompleted(options);
+  }
+
+  /**
+   * Atomically write an archive page. A failed/interrupted write leaves the
+   * destination unchanged and never emits a completion marker.
+   */
+  public writeCompletedArchive(
+    outputPath: string,
+    options: CompletedArchiveOptions,
+  ): CompletedArchiveExport {
+    const exportData = this.store.exportCompleted(options);
+    const dir = path.dirname(outputPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${outputPath}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(exportData, null, 2), "utf8");
+      fs.renameSync(tmp, outputPath);
+    } catch (error) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw error;
+    }
+    return exportData;
   }
 }
 

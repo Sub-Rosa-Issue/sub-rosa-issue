@@ -20,6 +20,8 @@ export interface WatchedRound {
   lastError?: string;
   lastAction?: string;
   queueStatus?: "queued" | "in-flight" | "terminal";
+  completedAtMs?: number;
+  outcome?: "Settled" | "Voided";
 }
 
 /**
@@ -67,6 +69,30 @@ export type ClaimLeaseResult =
 export const DEFAULT_LEASE_MS = 120_000;
 
 export type RoundIdInput = bigint | number | string;
+
+export interface CompletedArchiveRecord {
+  version: 1;
+  roundId: string;
+  outcome: "Settled" | "Voided";
+  completedAt: string;
+}
+
+export interface CompletedArchiveExport {
+  version: 1;
+  cutoff: string;
+  records: CompletedArchiveRecord[];
+  counts: { Settled: number; Voided: number };
+  nextCursor: string | null;
+  complete: boolean;
+}
+
+export interface CompletedArchiveOptions {
+  cutoffMs: number;
+  limit?: number;
+  cursor?: string;
+  contractId?: string;
+  network?: string;
+}
 
 /** Fresh owner id for a watcher process. */
 export function generateLeaseOwner(): string {
@@ -294,7 +320,19 @@ export class KeeperStore {
     const idStr = normalizeRoundId(roundId);
     this.reload();
     if (this.data.rounds[idStr]) {
-      this.data.rounds[idStr] = { ...this.data.rounds[idStr], ...update, roundId: idStr };
+      const terminal = update.lastStatus === "Settled" || update.lastStatus === "Voided";
+      const outcome = update.lastStatus === "Settled" || update.lastStatus === "Voided"
+        ? update.lastStatus
+        : update.outcome;
+      this.data.rounds[idStr] = {
+        ...this.data.rounds[idStr],
+        ...update,
+        ...(terminal ? {
+          completedAtMs: this.data.rounds[idStr].completedAtMs ?? this.clock.nowMs(),
+          outcome,
+        } : {}),
+        roundId: idStr,
+      };
       this.saveStore();
     }
   }
@@ -412,5 +450,100 @@ export class KeeperStore {
 
   public getRawData(): StoreData {
     return this.data;
+  }
+
+  /**
+   * Export a bounded, read-only page of terminal queue entries.
+   * Records are ordered by completion time, then numeric round id.
+   */
+  public exportCompleted(options: CompletedArchiveOptions): CompletedArchiveExport {
+    if (!Number.isSafeInteger(options.cutoffMs) || options.cutoffMs < 0) {
+      throw new Error("cutoffMs must be a non-negative safe integer");
+    }
+    const limit = options.limit ?? 100;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error("archive limit must be between 1 and 100");
+    }
+    let cursor: { completedAtMs: number; roundId: string } | undefined;
+    if (options.cursor) {
+      try {
+        const decoded = JSON.parse(Buffer.from(options.cursor, "base64url").toString("utf8")) as {
+          completedAtMs?: unknown;
+          roundId?: unknown;
+        };
+        if (typeof decoded.completedAtMs !== "number" || !Number.isSafeInteger(decoded.completedAtMs) ||
+            typeof decoded.roundId !== "string") throw new Error("bad cursor");
+        cursor = { completedAtMs: decoded.completedAtMs, roundId: normalizeRoundId(decoded.roundId) };
+      } catch {
+        throw new Error("invalid archive cursor");
+      }
+    }
+
+    const records = Object.values(this.data.rounds)
+      .filter((round) =>
+        (round.queueStatus === "terminal" || round.lastStatus === "Settled" || round.lastStatus === "Voided") &&
+        typeof round.completedAtMs === "number" &&
+        round.completedAtMs < options.cutoffMs &&
+        (!options.contractId || round.contractId === options.contractId) &&
+        (!options.network || round.network === options.network),
+      )
+      .map((round) => ({
+        round,
+        completedAtMs: round.completedAtMs!,
+        outcome: round.outcome ?? (round.lastStatus === "Voided" ? "Voided" : "Settled") as "Settled" | "Voided",
+      }))
+      .filter((item) => item.outcome === "Settled" || item.outcome === "Voided")
+      .sort((a, b) =>
+        a.completedAtMs - b.completedAtMs ||
+        compareRoundIds(a.round.roundId, b.round.roundId),
+      );
+
+    const afterCursor = cursor
+      ? records.filter((item) =>
+          item.completedAtMs > cursor!.completedAtMs ||
+          (item.completedAtMs === cursor!.completedAtMs &&
+            compareRoundIds(item.round.roundId, cursor!.roundId) > 0),
+        )
+      : records;
+    const page = afterCursor.slice(0, limit);
+    const counts = { Settled: 0, Voided: 0 };
+    for (const item of page) counts[item.outcome]++;
+    const complete = page.length < limit || afterCursor.length <= limit;
+    const last = page.at(-1);
+    const nextCursor = page.length > 0 && afterCursor.length > limit
+      ? Buffer.from(JSON.stringify({
+          completedAtMs: last!.completedAtMs,
+          roundId: last!.round.roundId,
+        }), "utf8").toString("base64url")
+      : null;
+
+    return {
+      version: 1,
+      cutoff: new Date(options.cutoffMs).toISOString(),
+      records: page.map((item) => ({
+        version: 1,
+        roundId: item.round.roundId,
+        outcome: item.outcome,
+        completedAt: new Date(item.completedAtMs).toISOString(),
+      })),
+      counts,
+      nextCursor,
+      complete,
+    };
+  }
+
+  public writeCompletedArchive(outputPath: string, options: CompletedArchiveOptions): CompletedArchiveExport {
+    const exportData = this.exportCompleted(options);
+    const dir = path.dirname(outputPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${outputPath}.tmp-${process.pid}-${this.clock.nowMs()}`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(exportData, null, 2), "utf8");
+      fs.renameSync(tmp, outputPath);
+    } catch (error) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw error;
+    }
+    return exportData;
   }
 }

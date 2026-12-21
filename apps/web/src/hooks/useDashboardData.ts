@@ -1,6 +1,6 @@
 import { publicErrorMessage } from "@sub-rosa/logging/errors";
 // Copyright (c) 2026 Sub Rosa contributors
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DashboardData } from "../dashboard/types";
 import type { DashboardSnapshot } from "@sub-rosa/sdk";
 import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
@@ -19,6 +19,22 @@ export interface UseDashboardDataResult {
   error: string | null;
   stale: boolean;
   refetch: () => void;
+  unavailable: boolean;
+  malformed: boolean;
+}
+
+export interface DashboardSelection {
+  roundId?: number;
+  network?: string;
+  contractId?: string;
+}
+
+export interface DashboardSelectionValidation {
+  valid: boolean;
+  malformed: boolean;
+  unavailable: boolean;
+  selection: DashboardSelection;
+  message: string | null;
 }
 
 /**
@@ -45,16 +61,19 @@ export function isStale(fetchedAt: string | null | undefined, nowMs: number): bo
   return nowMs - fetchedTime > STALE_THRESHOLD_MS;
 }
 
-export function useDashboardData(): UseDashboardDataResult {
+export function useDashboardData(selection?: DashboardSelection): UseDashboardDataResult {
   const { clock, scheduler } = useTime();
   const endpoint = import.meta.env.VITE_DASHBOARD_ENDPOINT as string | undefined;
   const useFixture = !endpoint?.trim();
+  const activeRequest = useRef<AbortController | null>(null);
 
   const [state, setState] = useState<Omit<UseDashboardDataResult, "snapshot" | "refetch">>(() => ({
     data: null,
     loading: true,
     error: null,
     stale: false,
+    unavailable: false,
+    malformed: false,
   }));
 
   const fetchData = useCallback(async () => {
@@ -65,14 +84,23 @@ export function useDashboardData(): UseDashboardDataResult {
         loading: false,
         error: null,
         stale: isStale(DASHBOARD_FIXTURE.meta.fetchedAt, clock.nowMs()),
+        unavailable: Boolean(selection?.roundId && selection.roundId !== DASHBOARD_FIXTURE.meta.roundId),
+        malformed: false,
       }));
       return;
     }
 
-    setState((s) => ({ ...s, loading: true, error: null }));
+    setState((s) => ({ ...s, loading: true, error: null, unavailable: false, malformed: false }));
 
     try {
-      const response = await fetch(endpoint!);
+      activeRequest.current?.abort();
+      const controller = new AbortController();
+      activeRequest.current = controller;
+      const url = new URL(endpoint!);
+      if (selection?.roundId) url.searchParams.set("round", String(selection.roundId));
+      if (selection?.network) url.searchParams.set("network", selection.network);
+      if (selection?.contractId) url.searchParams.set("contract", selection.contractId);
+      const response = await fetch(url.toString(), { signal: controller.signal });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
@@ -86,16 +114,21 @@ export function useDashboardData(): UseDashboardDataResult {
         loading: false,
         error: null,
         stale: isStale(json.meta.fetchedAt, clock.nowMs()),
+        unavailable: Boolean(selection?.roundId && json.meta.roundId !== selection.roundId),
+        malformed: false,
       }));
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
       const message = publicErrorMessage(e);
       setState((s) => ({
         ...s,
         loading: false,
         error: `Failed to fetch dashboard data: ${message}`,
+        unavailable: false,
+        malformed: false,
       }));
     }
-  }, [endpoint, useFixture, clock]);
+  }, [endpoint, useFixture, clock, selection?.roundId, selection?.network, selection?.contractId]);
 
   useEffect(() => {
     let cancelled = false;

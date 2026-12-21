@@ -220,6 +220,26 @@ The client throws `StatusApiError` on non-2xx responses and parses the stable JS
 ### Completed Round Cleanup
 The watch loop automatically filters out rounds with a `lastStatus` of `"Settled"` or `"Voided"`. These completed rounds remain in the JSON file for historical audit logs but are practically "pruned" from active RPC polling to save resources. If you want to delete them entirely, use the CLI.
 
+## Completed archive export
+
+Export a bounded, read-only page before a fixed cutoff:
+
+```ts
+const page = store.exportCompleted({
+  cutoffMs: Date.parse("2026-12-21T12:00:00Z"),
+  limit: 100,
+});
+console.log(page);
+```
+
+Expected shape:
+
+```json
+{"version":1,"cutoff":"2026-12-21T12:00:00.000Z","records":[{"version":1,"roundId":"42","outcome":"Settled","completedAt":"2026-12-20T10:00:00.000Z"}],"counts":{"Settled":1,"Voided":0},"nextCursor":null,"complete":true}
+```
+
+Pass `nextCursor` back on the next call to resume. Interrupted writes preserve the existing output file and never claim completion.
+
 ### CLI Queue Management
 
 You can manage the queue explicitly via the included CLI:
