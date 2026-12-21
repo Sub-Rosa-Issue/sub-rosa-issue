@@ -19,6 +19,7 @@ pnpm --filter @sub-rosa/keeper run watch
 | `npm run serve` | Watch mode **plus** the status HTTP API in one process |
 | `npm run queue add N` | Add a round to the persisted watch queue |
 | `npm run queue list` | List tracked rounds and their latest status |
+| `npm run queue progress` | Report elapsed time since checkpoint progress |
 | `npm run queue remove N` | Remove a round from the queue |
 | `npm run queue claim N` | Take the exclusive lease on a round |
 | `npm run queue release N` | Give back a lease this owner holds |
@@ -245,7 +246,22 @@ npm run queue claim 42
 
 # Give the round back (only the owning KEEPER_OWNER may release it)
 npm run queue release 42
+
+# Summarize progress time for all watched rounds (read-only)
+npm run queue progress
 ```
+
+The progress report uses each round's checkpoint `updatedAt` as its last
+recorded progress time and the stored phase/status and retry count as context.
+An active round is `waiting` while it has fewer than 3 consecutive retries and
+its checkpoint is less than 60 minutes old. At 60 minutes (inclusive), or at
+3 retries (inclusive), it is `overdue for review`. `Settled` and `Voided`
+rounds are always `terminal`, even when their checkpoint is old. A missing,
+invalid, epoch-placeholder, or future checkpoint timestamp (or missing phase
+or invalid retry count) is `insufficient evidence`; it is not treated as fresh
+progress. The report lists the longest elapsed duration first, with rounds
+without a usable timestamp last. It only reads the queue and checkpoint files;
+it does not schedule watcher work or modify either file.
 
 ## Exclusive round leases
 

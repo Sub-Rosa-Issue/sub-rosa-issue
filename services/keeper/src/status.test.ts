@@ -4,11 +4,16 @@ import assert from "node:assert/strict";
 import { createFakeTime } from "@sub-rosa/time";
 
 import {
+  buildKeeperProgressReport,
+  buildRoundProgressView,
   buildKeeperStatus,
   buildRoundStatus,
   checkHealth,
+  ROUND_PROGRESS_REVIEW_AFTER_MS,
+  ROUND_PROGRESS_REVIEW_RETRY_THRESHOLD,
   type BuildStatusSource,
 } from "./status.js";
+import type { KeeperCheckpoint, KeeperCheckpointFile } from "./checkpoint.js";
 import type { GuardSkipRecord } from "./settlement-guard.js";
 import type { WatchedRound } from "./store.js";
 
@@ -137,6 +142,98 @@ function makeSource(overrides: Partial<BuildStatusSource> = {}): BuildStatusSour
     ...overrides,
   };
 }
+
+describe("keeper round progress report", () => {
+  const nowMs = 1_700_000_000_000;
+  const clock = createFakeTime(nowMs).clock;
+  const checkpointAt = (ageMs: number) =>
+    new Date(nowMs - ageMs).toISOString();
+  const round = (
+    roundId: string,
+    lastStatus: string,
+    phase: WatchedRound["phase"],
+    retryCount = 0,
+  ): WatchedRound => ({ roundId, lastStatus, phase, retryCount });
+  const checkpointEntry = (roundId: string, updatedAt: string): KeeperCheckpoint => ({
+    roundId,
+    completedSteps: [],
+    lastCompletedStep: null,
+    lastTransactionHash: null,
+    stepHashes: {},
+    updatedAt,
+  });
+
+  it("distinguishes expected waits, stale active rounds, missing timestamps, and terminal rounds", () => {
+    const progress = buildKeeperProgressReport(
+      [
+        round("1", "Open", "awaiting-drand"),
+        round("2", "Revealing", "revealing"),
+        round("3", "Open", "awaiting-drand"),
+        round("4", "Settled", "complete"),
+      ],
+      {
+        version: 1,
+        network: "test",
+        contractId: "contract",
+        rounds: {
+          "1": checkpointEntry("1", checkpointAt(5 * 60_000)),
+          "2": checkpointEntry(
+            "2",
+            checkpointAt(ROUND_PROGRESS_REVIEW_AFTER_MS + 1),
+          ),
+          "4": checkpointEntry("4", checkpointAt(24 * 60 * 60_000)),
+        },
+      } satisfies KeeperCheckpointFile,
+      clock,
+    );
+
+    assert.deepEqual(
+      progress.map(({ roundId, classification }) => [roundId, classification]),
+      [
+        ["4", "terminal"],
+        ["2", "overdue for review"],
+        ["1", "waiting"],
+        ["3", "insufficient evidence"],
+      ],
+    );
+    assert.equal(progress[0].elapsedMs, 24 * 60 * 60_000);
+    assert.equal(progress[3].elapsedMs, null);
+  });
+
+  it("flags repeated retries at the documented threshold and treats the exact age threshold as overdue", () => {
+    const retryRound = buildRoundProgressView(
+      {
+        round: round(
+          "5",
+          "Open",
+          "awaiting-drand",
+          ROUND_PROGRESS_REVIEW_RETRY_THRESHOLD,
+        ),
+        checkpointAt: checkpointAt(1),
+      },
+      clock,
+    );
+    const ageRound = buildRoundProgressView(
+      {
+        round: round("6", "Open", "awaiting-drand"),
+        checkpointAt: checkpointAt(ROUND_PROGRESS_REVIEW_AFTER_MS),
+      },
+      clock,
+    );
+
+    assert.equal(retryRound.classification, "overdue for review");
+    assert.equal(ageRound.classification, "overdue for review");
+
+    const unknownPhase = buildRoundProgressView(
+      {
+        round: round("7", "Unknown", undefined),
+        checkpointAt: checkpointAt(1),
+      },
+      clock,
+    );
+    assert.equal(unknownPhase.classification, "insufficient evidence");
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Empty state

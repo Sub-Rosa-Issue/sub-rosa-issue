@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -72,6 +78,88 @@ test("queue CLI claims a round once and only its owner can release it", () => {
     const reclaimed = run(["claim", "5"], "operator-b");
     assert.equal(reclaimed.status, 0, reclaimed.stdout + reclaimed.stderr);
     assert.match(reclaimed.stdout, /Claimed round 5 as operator-b/);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("queue progress prints elapsed time in descending order without modifying inputs", () => {
+  const tempDir = mkdtempSync(join(tmpdir(), "sub-rosa-queue-progress-"));
+  const storePath = join(tempDir, "keeper-store.json");
+  const checkpointPath = join(tempDir, "keeper-checkpoint.json");
+  const now = Date.now();
+  const timestamp = (ageMs: number) =>
+    new Date(now - ageMs).toISOString();
+  const store = {
+    rounds: {
+      "1": {
+        roundId: "1",
+        lastStatus: "Open",
+        phase: "awaiting-drand",
+        retryCount: 0,
+      },
+      "2": {
+        roundId: "2",
+        lastStatus: "Revealing",
+        phase: "revealing",
+        retryCount: 0,
+      },
+      "3": {
+        roundId: "3",
+        lastStatus: "Settled",
+        phase: "complete",
+        retryCount: 0,
+      },
+      "4": {
+        roundId: "4",
+        lastStatus: "Open",
+        phase: "awaiting-drand",
+        retryCount: 0,
+      },
+    },
+    leases: {},
+  };
+  const checkpoint = {
+    version: 1,
+    network: "test",
+    contractId: "contract",
+    rounds: {
+      "1": { roundId: "1", updatedAt: timestamp(2 * 60_000) },
+      "2": { roundId: "2", updatedAt: timestamp(2 * 60 * 60_000) },
+      "3": { roundId: "3", updatedAt: timestamp(8 * 60 * 60_000) },
+    },
+  };
+
+  try {
+    writeFileSync(storePath, JSON.stringify(store));
+    writeFileSync(checkpointPath, JSON.stringify(checkpoint));
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/queue.ts", "progress"],
+      {
+        cwd: new URL("..", import.meta.url),
+        env: {
+          ...process.env,
+          KEEPER_STORE_PATH: storePath,
+          KEEPER_CHECKPOINT_PATH: checkpointPath,
+        },
+        encoding: "utf-8",
+      },
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    const terminal = result.stdout.indexOf("Round 3: terminal");
+    const overdue = result.stdout.indexOf("Round 2: overdue for review");
+    const waiting = result.stdout.indexOf("Round 1: waiting");
+    const insufficient = result.stdout.indexOf("Round 4: insufficient evidence");
+    assert.ok(terminal >= 0);
+    assert.ok(terminal < overdue);
+    assert.ok(overdue < waiting);
+    assert.ok(waiting < insufficient);
+    assert.match(result.stdout, /no progress: 8h/);
+    assert.match(result.stdout, /no progress: unknown/);
+    assert.deepEqual(JSON.parse(readFileSync(storePath, "utf-8")), store);
+    assert.deepEqual(JSON.parse(readFileSync(checkpointPath, "utf-8")), checkpoint);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

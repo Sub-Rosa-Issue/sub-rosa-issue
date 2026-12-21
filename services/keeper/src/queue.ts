@@ -2,6 +2,7 @@ import { normalizeError } from "@sub-rosa/logging/errors";
 // Copyright (c) 2026 Sub Rosa contributors
 import { createLogger } from '@sub-rosa/logging';
 const diagnostics = createLogger("services.keeper.src.queue");
+import { systemClock } from "@sub-rosa/time";
 import {
   KeeperStore,
   normalizeRoundId,
@@ -9,6 +10,8 @@ import {
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
+import { DEFAULT_CHECKPOINT_PATH, readCheckpointFile } from "./checkpoint.js";
+import { buildKeeperProgressReport } from "./status.js";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
 
@@ -150,6 +153,7 @@ Usage: npm run queue <command> [args]
 Commands:
   add <roundId>      Add a round to the watched queue
   list               List all watched rounds and their status
+  progress           Summarize time without progress for watched rounds
   remove <roundId>   Remove a round from the queue
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
@@ -195,6 +199,26 @@ function main() {
       const lease = store.getLease(r.roundId);
       const leased = lease ? ` [lease: ${lease.owner} until ${lease.expiresAtMs}]` : "";
       diagnostics.info("round", `- Round ${r.roundId}${contract}: ${r.lastStatus}${extra}${err} [retries: ${r.retryCount}]${leased}`);
+    }
+  } else if (cmd === "progress") {
+    const rounds = store.listRounds();
+    if (rounds.length === 0) {
+      diagnostics.info("queue-is-empty", "Queue is empty.");
+      return;
+    }
+    const checkpointPath =
+      process.env.KEEPER_CHECKPOINT_PATH ?? DEFAULT_CHECKPOINT_PATH;
+    const checkpoint = readCheckpointFile(checkpointPath);
+    const report = buildKeeperProgressReport(rounds, checkpoint, systemClock);
+    for (const round of report) {
+      const duration =
+        round.elapsedMs === null ? "unknown" : formatElapsedDuration(round.elapsedMs);
+      diagnostics.info(
+        "round-progress",
+        `- Round ${round.roundId}: ${round.classification} | ` +
+          `phase: ${round.phase ?? "unknown"} | no progress: ${duration} | ` +
+          `retries: ${round.retryCount} | checkpoint: ${round.checkpointAt ?? "missing"}`,
+      );
     }
   } else if (cmd === "remove") {
     const rawRoundId = args[1];
@@ -245,6 +269,23 @@ function main() {
     diagnostics.error("unknown-command", `Unknown command: ${cmd}`);
     usage();
   }
+}
+
+function formatElapsedDuration(elapsedMs: number): string {
+  let remainingSeconds = Math.floor(elapsedMs / 1000);
+  const units: Array<[string, number]> = [
+    ["d", 24 * 60 * 60],
+    ["h", 60 * 60],
+    ["m", 60],
+    ["s", 1],
+  ];
+  const parts: string[] = [];
+  for (const [label, secondsPerUnit] of units) {
+    const value = Math.floor(remainingSeconds / secondsPerUnit);
+    if (value > 0) parts.push(`${value}${label}`);
+    remainingSeconds %= secondsPerUnit;
+  }
+  return parts.join(" ") || "0s";
 }
 
 const isCli =

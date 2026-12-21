@@ -12,9 +12,10 @@ import {
   type PartialTimeContext,
 } from "@sub-rosa/time";
 
+import type { KeeperCheckpointFile } from "./checkpoint.js";
 import { decideKeeperDryRunAction, type KeeperDryRunPhase } from "./dry-run.js";
 import { VOID_GRACE_SECONDS, type GuardSkipRecord } from "./settlement-guard.js";
-import type { WatchedRound } from "./store.js";
+import { compareRoundIds, type WatchedRound } from "./store.js";
 
 export type RoundStatus =
   | "Unknown"
@@ -80,6 +81,126 @@ export interface KeeperStatusResponse {
   rounds: RoundStatusView[];
   health: KeeperServiceHealth;
   now: string;
+}
+
+export const ROUND_PROGRESS_REVIEW_AFTER_MS = 60 * 60 * 1000;
+export const ROUND_PROGRESS_REVIEW_RETRY_THRESHOLD = 3;
+
+export type RoundProgressClassification =
+  | "waiting"
+  | "overdue for review"
+  | "terminal"
+  | "insufficient evidence";
+
+export interface KeeperRoundProgressView {
+  roundId: string;
+  phase: string | null;
+  checkpointAt: string | null;
+  elapsedMs: number | null;
+  retryCount: number;
+  classification: RoundProgressClassification;
+}
+
+export interface BuildRoundProgressViewArgs {
+  round: WatchedRound;
+  checkpointAt?: string | null;
+}
+
+const KEEPER_PROGRESS_PHASES: ReadonlySet<KeeperDryRunPhase> = new Set([
+  "awaiting-drand",
+  "stale-open",
+  "revealing",
+  "awaiting-clear",
+  "ready-to-clear",
+  "ready-to-settle",
+  "complete",
+]);
+const KEEPER_PROGRESS_STATUSES = new Set([
+  "Open",
+  "Revealing",
+  "Cleared",
+  "Settled",
+  "Voided",
+]);
+
+function deriveRoundProgressView(
+  args: BuildRoundProgressViewArgs,
+  nowMs: number,
+): KeeperRoundProgressView {
+  const { round } = args;
+  const checkpointAt = args.checkpointAt ?? null;
+  const phase =
+    (round.phase && KEEPER_PROGRESS_PHASES.has(round.phase)
+      ? round.phase
+      : null) ??
+    (KEEPER_PROGRESS_STATUSES.has(round.lastStatus) ? round.lastStatus : null);
+  const checkpointMs =
+    typeof checkpointAt === "string" ? Date.parse(checkpointAt) : Number.NaN;
+  const hasCheckpointTime =
+    Number.isFinite(checkpointMs) && checkpointMs > 0 && checkpointMs <= nowMs;
+  const elapsedMs = hasCheckpointTime ? nowMs - checkpointMs : null;
+
+  let classification: RoundProgressClassification;
+  if (round.lastStatus === "Settled" || round.lastStatus === "Voided") {
+    classification = "terminal";
+  } else if (
+    !phase ||
+    !hasCheckpointTime ||
+    !Number.isSafeInteger(round.retryCount) ||
+    round.retryCount < 0
+  ) {
+    classification = "insufficient evidence";
+  } else if (
+    (elapsedMs !== null && elapsedMs >= ROUND_PROGRESS_REVIEW_AFTER_MS) ||
+    round.retryCount >= ROUND_PROGRESS_REVIEW_RETRY_THRESHOLD
+  ) {
+    classification = "overdue for review";
+  } else {
+    classification = "waiting";
+  }
+
+  return {
+    roundId: round.roundId,
+    phase,
+    checkpointAt,
+    elapsedMs,
+    retryCount: round.retryCount,
+    classification,
+  };
+}
+
+/** Build a read-only progress view for one stored round and checkpoint time. */
+export function buildRoundProgressView(
+  args: BuildRoundProgressViewArgs,
+  clock: Clock = systemClock,
+): KeeperRoundProgressView {
+  return deriveRoundProgressView(args, clock.nowMs());
+}
+
+/** Build a single-clock progress snapshot, with the longest-idle round first. */
+export function buildKeeperProgressReport(
+  rounds: readonly WatchedRound[],
+  checkpoint: KeeperCheckpointFile | undefined,
+  clock: Clock = systemClock,
+): KeeperRoundProgressView[] {
+  const nowMs = clock.nowMs();
+  return rounds
+    .map((round) =>
+      deriveRoundProgressView(
+        {
+          round,
+          checkpointAt: checkpoint?.rounds[round.roundId]?.updatedAt,
+        },
+        nowMs,
+      ),
+    )
+    .sort((a, b) => {
+      if (a.elapsedMs === null) {
+        return b.elapsedMs === null ? compareRoundIds(a.roundId, b.roundId) : 1;
+      }
+      if (b.elapsedMs === null) return -1;
+      return b.elapsedMs - a.elapsedMs || compareRoundIds(a.roundId, b.roundId);
+    });
 }
 
 export type StatusReader = Pick<SubRosaClient, "getRound" | "getBidState">;
