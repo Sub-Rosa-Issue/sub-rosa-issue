@@ -52,4 +52,23 @@ export {
   type AppraisalQuoteRefusalCode,
 } from "./client.js";
 
+export {
+  APPRAISAL_BENCHMARK_VERSION,
+  DEFAULT_BENCHMARK_MEASURED_RUNS,
+  DEFAULT_BENCHMARK_WARMUP_RUNS,
+  MAX_BENCHMARK_GROUPS,
+  MAX_BENCHMARK_MEASURED_RUNS,
+  MAX_BENCHMARK_REQUESTS_PER_GROUP,
+  MAX_BENCHMARK_WARMUP_RUNS,
+  AppraisalBenchmarkError,
+  benchmarkPercentile,
+  runAppraisalBenchmark,
+  type AppraisalBenchmarkGroup,
+  type AppraisalBenchmarkGroupReport,
+  type AppraisalBenchmarkOptions,
+  type AppraisalBenchmarkReport,
+  type BenchmarkFailure,
+  type BenchmarkTimingSummary,
+} from "./benchmark.js";
+
 export type { SettleResponse } from "@x402/core/types";

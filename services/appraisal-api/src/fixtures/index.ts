@@ -38,6 +38,11 @@ export const invalidScoreValues = loadFixture<Record<string, unknown>>(
 );
 export const unknownFields = loadFixture<Record<string, unknown>>("unknown-fields.json");
 
+/** Fixed in-process workload for the local benchmark runner (no network). */
+export const benchmarkWorkload = loadFixture<{
+  groups: Array<{ name: string; requests: unknown[] }>;
+}>("benchmark-workload.json").value;
+
 export const allFixtures = [
   validRequest,
   validResponse,

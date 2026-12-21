@@ -1,4 +1,3 @@
-import { normalizeError } from "@sub-rosa/logging/errors";
 // Copyright (c) 2026 Sub Rosa contributors
 // Autonomous bidder agent — appraisal (x402) → seal → commit.
 //
@@ -6,6 +5,7 @@ import { normalizeError } from "@sub-rosa/logging/errors";
 // mandate, pays for an appraisal, sizes a bid within the mandate caps, seals with tlock,
 // and commits via the SDK using the session secret.
 
+import { normalizeError } from "@sub-rosa/logging/errors";
 import { Keypair } from "@stellar/stellar-sdk";
 import type { Network, SettleResponse } from "@x402/core/types";
 import type { Appraisal, AppraisalAttributes, AppraisalRequest } from "@sub-rosa/appraisal-api";
@@ -160,7 +160,7 @@ export async function runBidderAgent(config: BidderAgentConfig, dependencies: Bi
   const quotedPrice = BigInt(config.mandate.appraisalPriceStroops);
   assertAppraisalSpendAllowed(config.mandate, quotedPrice, 0n);
 
-const requestBody = JSON.stringify(req);
+  const requestBody = JSON.stringify(req);
   // Fail closed before any payment: empty/oversized/credential-like bodies
   // throw a typed refusal the keeper trace can show — no transfer happens.
   assertAppraisalRequestBodyAllowed(requestBody);
@@ -168,7 +168,7 @@ const requestBody = JSON.stringify(req);
   const expectedAsset = config.appraisalAsset ?? config.mandate.appraisalAsset;
   const expectedDestination = config.appraisalPayTo ?? config.mandate.appraisalPayTo;
 
-  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC…);
+  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)…`);
   const paidFetch = dependencies.createPaidFetch({
     secret: config.sessionSecret,
     network: config.x402Network ?? "stellar:testnet",

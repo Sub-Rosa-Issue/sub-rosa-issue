@@ -161,6 +161,60 @@ attribute keys) so an auditor can bind a paid appraisal to the exact request
 that produced it. Two structurally identical requests with differently ordered
 keys hash to the same value.
 
+## Local workload benchmark
+
+`pnpm appraisal:benchmark` runs the checked-in fixture workload through the
+in-process `parseAppraisalRequest` + `appraise` functions. It never creates a
+payment quote, starts an HTTP server, or contacts the x402 facilitator, so the
+benchmark cannot move funds or reach a live service.
+
+The workload lives in `src/fixtures/benchmark-workload.json` and is bounded:
+at most 32 groups, 1,000 requests per group, 100 warm-up runs, and 1,000
+measured runs. Warm-up passes execute the same requests but contribute nothing
+to counts, timing samples, or the output digest.
+
+```bash
+pnpm --silent appraisal:benchmark --warmup 1 --runs 2
+```
+
+Example output (timings vary by machine; the structure and counts do not):
+
+```json
+{
+  "version": "subrosa-appraisal-benchmark/v1",
+  "model": "subrosa-appraisal/v1",
+  "config": { "warmupRuns": 1, "measuredRuns": 2, "groupCount": 3 },
+  "groups": [
+    {
+      "name": "grant",
+      "requestCount": 2,
+      "warmupRuns": 1,
+      "measuredRuns": 2,
+      "counts": { "attempts": 4, "successes": 4, "failures": 0 },
+      "timing": {
+        "samples": 4,
+        "minMs": 0.02,
+        "meanMs": 0.04,
+        "p50Ms": 0.03,
+        "p90Ms": 0.07,
+        "p95Ms": 0.07,
+        "p99Ms": 0.07,
+        "maxMs": 0.07,
+        "totalMs": 0.16
+      },
+      "failures": [],
+      "outputDigest": "…"
+    }
+  ],
+  "totals": { "attempts": 10, "successes": 10, "failures": 0, "samples": 10, "totalMs": 1.376 }
+}
+```
+
+Invalid request bodies are counted as failures with their stable validator
+message and a 1-based measured-run index. They do not abort the run, and the
+raw input is never echoed into the report. An empty group reports zero counts
+and `null` percentiles.
+
 ## License
 
 MIT — see the root `LICENSE`.

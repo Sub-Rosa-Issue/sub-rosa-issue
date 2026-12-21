@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Sub Rosa contributors
 import { motion, useReducedMotion } from "framer-motion";
-import { useDashboardData } from "../hooks/useDashboardData";
+import {
+  useDashboardData,
+  type DashboardRefreshMode,
+} from "../hooks/useDashboardData";
 import { LOGO_SRC } from "../lib/chain";
 import {
   RoundStatusCard,
@@ -10,6 +13,71 @@ import {
   DashboardEmptyState,
   DashboardErrorState,
 } from "../components/dashboard";
+
+function formatRefreshTime(iso: string | null): string {
+  if (!iso) return "Never";
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return "Unknown";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "short",
+    timeStyle: "medium",
+  }).format(parsed);
+}
+
+function RefreshControls({
+  refreshMode,
+  setRefreshMode,
+  refetch,
+  loading,
+  lastSuccessfulRefreshAt,
+}: {
+  refreshMode: DashboardRefreshMode;
+  setRefreshMode: (mode: DashboardRefreshMode) => void;
+  refetch: () => void;
+  loading: boolean;
+  lastSuccessfulRefreshAt: string | null;
+}) {
+  return (
+    <div className="dashboard-refresh-bar">
+      <div
+        className="dashboard-refresh-modes"
+        role="group"
+        aria-label="Dashboard refresh mode"
+      >
+        <button
+          type="button"
+          className="secondary-action compact"
+          aria-pressed={refreshMode === "auto"}
+          onClick={() => setRefreshMode("auto")}
+        >
+          Auto refresh
+        </button>
+        <button
+          type="button"
+          className="secondary-action compact"
+          aria-pressed={refreshMode !== "auto"}
+          onClick={() => setRefreshMode("manual")}
+        >
+          Low bandwidth
+        </button>
+      </div>
+      <button
+        type="button"
+        className="secondary-action compact"
+        onClick={refetch}
+        aria-busy={loading}
+      >
+        {loading ? "Refreshing…" : "Update now"}
+      </button>
+      <span className="dashboard-last-refresh" role="status" aria-live="polite">
+        Last successful refresh:{" "}
+        <time dateTime={lastSuccessfulRefreshAt ?? undefined}>
+          {formatRefreshTime(lastSuccessfulRefreshAt)}
+        </time>
+      </span>
+    </div>
+  );
+}
 
 function StaleBanner({ fetchedAt }: { fetchedAt: string }) {
   const formatted = new Intl.DateTimeFormat(undefined, {
@@ -51,7 +119,17 @@ function LoadingState() {
 
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const { data, loading, error, stale, refetch, snapshot } = useDashboardData();
+  const {
+    data,
+    loading,
+    error,
+    stale,
+    refetch,
+    snapshot,
+    refreshMode,
+    setRefreshMode,
+    lastSuccessfulRefreshAt,
+  } = useDashboardData();
 
   const transition = reduce
     ? { duration: 0 }
@@ -70,14 +148,6 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
           <span>Sub Rosa</span>
         </button>
         <div className="dashboard-nav-actions">
-          <button
-            type="button"
-            className="secondary-action compact"
-            onClick={refetch}
-            disabled={loading}
-          >
-            {loading ? "Refreshing..." : "Refresh"}
-          </button>
           <button type="button" className="secondary-action compact" onClick={goHome}>
             Back to home
           </button>
@@ -95,30 +165,43 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <p>Real-time keeper actions and settlement status</p>
       </motion.header>
 
+      <RefreshControls
+        refreshMode={refreshMode}
+        setRefreshMode={setRefreshMode}
+        refetch={refetch}
+        loading={loading}
+        lastSuccessfulRefreshAt={lastSuccessfulRefreshAt}
+      />
+
       {stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
 
       {loading && !data ? (
         <LoadingState />
-      ) : error ? (
-        <DashboardErrorState error={error} onRetry={refetch} />
       ) : !data ? (
-        <DashboardEmptyState />
+        error ? (
+          <DashboardErrorState error={error} onRetry={refetch} />
+        ) : (
+          <DashboardEmptyState />
+        )
       ) : (
-        <motion.div
-          className="dashboard-grid"
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ ...transition, delay: 0.1 }}
-        >
-          <div className="dashboard-column">
-            <RoundStatusCard data={data} snapshot={snapshot!} />
-            <SettlementCard data={data} />
-          </div>
-          <div className="dashboard-column">
-            <KeeperStatusCard data={data} snapshot={snapshot!} />
-            <BidderProgressCard data={data} />
-          </div>
-        </motion.div>
+        <>
+          {error && <DashboardErrorState error={error} onRetry={refetch} />}
+          <motion.div
+            className="dashboard-grid"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...transition, delay: 0.1 }}
+          >
+            <div className="dashboard-column">
+              <RoundStatusCard data={data} snapshot={snapshot!} />
+              <SettlementCard data={data} />
+            </div>
+            <div className="dashboard-column">
+              <KeeperStatusCard data={data} snapshot={snapshot!} />
+              <BidderProgressCard data={data} />
+            </div>
+          </motion.div>
+        </>
       )}
       </main>
     </div>
