@@ -110,3 +110,33 @@ passes.
 (`1048576` bytes / 1 MiB, configurable via `maxResponseBytes`) before JSON
 parsing, aborting oversized streams early and throwing
 `StatusResponseTooLargeError` while preserving the configured `timeoutMs`.
+
+### Watching a round until settlement
+
+`watchKeeperRound` polls `getRound` and yields only meaningful changes (status,
+phase, reveal progress, settlement, winner, deadlines, keeper error/action —
+not `updatedAt`/`retryCount`, which move on every read), ending after a
+`Settled` or `Voided` view. Polls are strictly sequential, transient failures
+(request timeout, HTTP 429/5xx, transport errors) retry after a capped
+exponential backoff, and permanent failures (other HTTP statuses including
+404, malformed/oversized bodies, refused redirects) throw immediately. An
+`Unknown` view is emitted and polling continues; a `NotFound` view is emitted
+and iteration then ends, since retrying cannot create the round. Aborting the
+signal or breaking out of the loop aborts any in-flight request or pending
+wait and releases its timers; exhausting `maxDurationMs` throws
+`WatchRoundTimeoutError` so a budget stop is never mistaken for settlement.
+
+```ts
+import { KeeperStatusClient, watchKeeperRound } from "@sub-rosa/sdk";
+
+const keeper = new KeeperStatusClient({ baseURL: "https://keeper.example" });
+const stop = new AbortController();
+for await (const round of watchKeeperRound(keeper, 7n, {
+  signal: stop.signal,
+  pollIntervalMs: 2_000,
+  maxDurationMs: 10 * 60_000,
+})) {
+  console.log(round.status, round.revealedCount, round.settlement);
+  // Iteration ends by itself once the round is Settled or Voided.
+}
+```

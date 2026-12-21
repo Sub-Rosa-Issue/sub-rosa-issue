@@ -16,6 +16,9 @@ const diagnostics = createLogger("services.keeper.src.watch");
 //   WATCH_MAX_ROUNDS    max rounds to probe (default 64)
 //   KEEPER_OWNER        optional lease owner id (default: generated per run)
 //   KEEPER_LEASE_MS     round lease duration (default 120000)
+//   KEEPER_SHUTDOWN_TIMEOUT_MS  bound on draining the in-flight tick after
+//                       SIGINT/SIGTERM before reporting it unfinished
+//                       (default 30000)
 
 import { Keypair } from "@stellar/stellar-sdk";
 import { assertNoUrlCredentials, SubRosaClient } from "@sub-rosa/sdk";
@@ -23,9 +26,9 @@ import { quicknet } from "@sub-rosa/tlock";
 
 import { KeeperCheckpointStore } from "./checkpoint.js";
 import { createSettlementGuard } from "./settlement-guard.js";
-import { KeeperStore } from "./store.js";
+import { generateLeaseOwner, KeeperStore, parseLeaseMs } from "./store.js";
 import { KeeperQueue } from "./queue.js";
-import { runWatchLoop } from "./watch-loop.js";
+import { parseShutdownTimeoutMs, startWatchLoop } from "./watch-loop.js";
 
 function reqEnv(name: string): string {
   const v = process.env[name];
@@ -51,15 +54,6 @@ async function main() {
   const drand = quicknet();
   const log = (m: string) => diagnostics.info("progress", `· ${m}`);
 
-  let stopping = false;
-  process.on("SIGINT", () => {
-    diagnostics.info("watch-sigint-finishing-current-tick-then-exit", "\nwatch: SIGINT — finishing current tick then exit");
-    stopping = true;
-  });
-  process.on("SIGTERM", () => {
-    stopping = true;
-  });
-
   const store = new KeeperStore();
   // Durable watch cursor. Refuses to start when the file on disk was recorded
   // for another network or contract id.
@@ -72,7 +66,7 @@ async function main() {
   diagnostics.info("poll", "· poll:    ", { "pollMs_0": pollMs, "value2_1": "ms" });
   diagnostics.info("ctrl-c-to-stop", "· Ctrl+C to stop\n");
 
-  await runWatchLoop({
+  const handle = startWatchLoop({
     sdk,
     drand,
     log,
@@ -83,10 +77,30 @@ async function main() {
     queue,
     settlementGuard,
     checkpoint,
-    isStopping: () => stopping,
     owner: process.env.KEEPER_OWNER?.trim() || generateLeaseOwner(),
     leaseMs: parseLeaseMs(process.env.KEEPER_LEASE_MS),
+    drainTimeoutMs: parseShutdownTimeoutMs(
+      process.env.KEEPER_SHUTDOWN_TIMEOUT_MS,
+    ),
   });
+  // Duplicate SIGINT/SIGTERM join the same bounded drain; the listeners
+  // are removed once the loop has exited.
+  const disposeSignalHandlers = handle.installSignalHandlers({
+    onSignal: (signal) =>
+      diagnostics.info(
+        "watch-signal-draining",
+        `\nwatch: ${signal} — no new rounds will be claimed; draining in-flight tick`,
+      ),
+  });
+  try {
+    const report = await handle.done;
+    diagnostics.info("watch-shutdown-report", "watch: shutdown report", {
+      report: JSON.stringify(report),
+    });
+    if (report.timedOut) process.exitCode = 1;
+  } finally {
+    disposeSignalHandlers();
+  }
 
   diagnostics.info("watch-stopped", "watch: stopped");
 }

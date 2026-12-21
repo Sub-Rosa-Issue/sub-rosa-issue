@@ -819,6 +819,13 @@ function ComparisonMini({ useCase, committed }: { useCase: UseCase; committed: b
 }
 
 function EvidencePanel({ errorCode }: { errorCode?: string }) {
+  // Recorded-trace replay (#709): the selected phase drives the lifecycle
+  // view and gates the trace-derived evidence panels below, so stepping
+  // backwards removes later bid amounts / winner info from the DOM.
+  const [replayPhaseIndex, setReplayPhaseIndex] = useState(0);
+  const replayComplete =
+    replayPhaseIndex >= DEMO_TRACE.lifecycle.length - 1;
+
   if (errorCode) {
     return (
       <div className="evidence-stack">
@@ -835,18 +842,33 @@ function EvidencePanel({ errorCode }: { errorCode?: string }) {
   return (
     <div className="evidence-stack">
       <p className="evidence-intro">
-        Recorded testnet proof from <code>pnpm agents:e2e</code>. Scroll for lifecycle, attack
-        demo, agents, and auditor tools.
+        Recorded testnet proof from <code>pnpm agents:e2e</code> — recorded
+        data, not a live round. Replay the trace one phase at a time; the
+        full agent, keeper, observer, and auditor evidence appears once the
+        replay reaches settlement.
       </p>
       <MainnetProofCard />
-      <LifecycleView status={DEMO_TRACE.meta.roundStatus as RoundStatus} />
+      <LifecycleView
+        status={DEMO_TRACE.meta.roundStatus as RoundStatus}
+        replay={{
+          trace: DEMO_TRACE,
+          // Reaching this branch means the trace health gate passed.
+          healthy: true,
+          phaseIndex: replayPhaseIndex,
+          onPhaseIndexChange: setReplayPhaseIndex,
+        }}
+      />
       <AttackDemo />
-      <SettlementRail trace={DEMO_TRACE} />
-      <AgentActivity trace={DEMO_TRACE} />
-      <X402Logs trace={DEMO_TRACE} />
-      <KeeperPanel trace={DEMO_TRACE} />
-      <ObserverView trace={DEMO_TRACE} live={null} />
-      <AuditorView trace={DEMO_TRACE} />
+      {replayComplete ? (
+        <>
+          <SettlementRail trace={DEMO_TRACE} />
+          <AgentActivity trace={DEMO_TRACE} />
+          <X402Logs trace={DEMO_TRACE} />
+          <KeeperPanel trace={DEMO_TRACE} />
+          <ObserverView trace={DEMO_TRACE} live={null} />
+          <AuditorView trace={DEMO_TRACE} />
+        </>
+      ) : null}
       <MandateCapLab />
     </div>
   );

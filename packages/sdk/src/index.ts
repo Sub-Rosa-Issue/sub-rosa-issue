@@ -244,6 +244,17 @@ export {
   fetchKeeperStatus,
 } from "./status-client.js";
 
+// Watch a keeper round until settlement: async iterator over meaningful
+// changes, with capped backoff, cancellation and an optional time budget.
+export {
+  watchKeeperRound,
+  isTransientKeeperStatusError,
+  WatchRoundTimeoutError,
+  type KeeperRoundWatchSource,
+  type WatchKeeperRoundIterator,
+  type WatchKeeperRoundOptions,
+} from "./watch-round.js";
+
 // Canonical Round contract event surface (generated-bindings event snapshot
 // + lifecycle ordering), re-exported so consumers read the event knowledge
 // from the bindings package rather than restating it.

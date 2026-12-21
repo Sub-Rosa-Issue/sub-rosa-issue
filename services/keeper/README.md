@@ -22,6 +22,7 @@ pnpm --filter @sub-rosa/keeper run watch
 | `npm run queue remove N` | Remove a round from the queue |
 | `npm run queue claim N` | Take the exclusive lease on a round |
 | `npm run queue release N` | Give back a lease this owner holds |
+| `npm run queue repair-plan [path]` | Dry-run repair plan for a saved queue file (read-only, JSON) |
 
 ## Status HTTP API
 
@@ -247,6 +248,128 @@ npm run queue claim 42
 npm run queue release 42
 ```
 
+### Dry-run queue repair plan
+
+`queue repair-plan` inspects a saved queue file and prints a proposed
+repair plan as JSON. It is strictly read-only: the file is opened
+read-only, read with a bound (default 1 MiB / 10,000 entries, override
+with `--max-bytes` / `--max-entries`), and left byte identical — unlike
+the store loader, it never renames a corrupted file. Nothing is applied;
+the plan is for an operator to review.
+
+Each round/lease record is classified `valid`, `duplicate`, `invalid`, or
+`conflicting`, and the plan lists ordered proposed actions (`keep`,
+`drop-duplicate`, `quarantine`, `manual-review`) with reasons. Identical
+duplicates collapse to the canonical copy; unusable entries are proposed
+`quarantine`. Ambiguous records — duplicates that disagree, key/round-id
+mismatches, overlapping leases held by different owners, orphan leases,
+unknown status/phase values, literal duplicate JSON keys — are always
+`manual-review` with `"automatic": false`, and pull every other record
+for the same round into manual review too. Only unambiguous proposals
+carry `"automatic": true`. Lease expiry is only evaluated when
+`--now-ms <epoch-ms>` is passed, so by default the plan is a pure
+function of the file bytes and repeat runs produce identical output.
+
+Exit codes: `0` = nothing to repair, `2` = the plan proposes changes or
+manual review, `1` = usage or read error (JSON error on stderr; a missing
+file is not created). With no path argument it reads `KEEPER_STORE_PATH`
+or `.keeper-store.json`.
+
+Example — a queue with round 1 recorded twice (`"01"` and `"1"`) and an
+incomplete round 2, saved as `queue.json`:
+
+```json
+{
+  "rounds": {
+    "01": { "roundId": "1", "lastStatus": "Open", "retryCount": 0 },
+    "1": { "roundId": "1", "lastStatus": "Open", "retryCount": 0 },
+    "2": { "roundId": "2" }
+  },
+  "leases": {}
+}
+```
+
+```bash
+npm run queue repair-plan queue.json   # exits 2
+```
+
+Expected output:
+
+```json
+{
+  "version": 1,
+  "mode": "dry-run",
+  "readOnly": true,
+  "input": {
+    "bytes": 203,
+    "sha256": "6955eaf86211b21403b428230eca20edabcbc4706dbdf54cac16e33c5ab74276",
+    "truncated": false,
+    "bounds": {
+      "maxBytes": 1048576,
+      "maxEntries": 10000
+    },
+    "format": "store",
+    "entriesExamined": 3
+  },
+  "summary": {
+    "keep": 1,
+    "dropDuplicate": 1,
+    "quarantine": 1,
+    "manualReview": 0,
+    "automaticActions": 3,
+    "needsManualReview": false,
+    "hasProposals": true
+  },
+  "actions": [
+    {
+      "sequence": 1,
+      "action": "keep",
+      "automatic": true,
+      "classification": "valid",
+      "target": {
+        "kind": "round",
+        "key": "1",
+        "roundId": "1"
+      },
+      "reasons": [
+        "2 identical round records for round 1; this is the canonical copy"
+      ]
+    },
+    {
+      "sequence": 2,
+      "action": "drop-duplicate",
+      "automatic": true,
+      "classification": "duplicate",
+      "target": {
+        "kind": "round",
+        "key": "01",
+        "roundId": "1"
+      },
+      "reasons": [
+        "identical duplicate of the round record kept under key \"1\"",
+        "key \"01\" is a non-canonical spelling of round 1"
+      ]
+    },
+    {
+      "sequence": 3,
+      "action": "quarantine",
+      "automatic": true,
+      "classification": "invalid",
+      "target": {
+        "kind": "round",
+        "key": "2",
+        "roundId": "2"
+      },
+      "reasons": [
+        "lastStatus is missing or not a string",
+        "retryCount is missing or not a non-negative integer"
+      ]
+    }
+  ],
+  "warnings": []
+}
+```
+
 ## Exclusive round leases
 
 Two keeper processes pointed at the same `KEEPER_STORE_PATH` must never reveal
@@ -280,3 +403,76 @@ queue:
 |---------|---------|-------------|
 | `KEEPER_OWNER` | generated per run | Lease owner id for this process. Set it to a stable value when you run the queue CLI against a live watcher's store. |
 | `KEEPER_LEASE_MS` | `120000` | Round lease duration in milliseconds. |
+
+## Graceful shutdown
+
+`SIGINT`/`SIGTERM` (watch, serve, and the one-shot `start`), an
+`AbortSignal`, the legacy `isStopping` flag, or `handle.shutdown()` all
+start the same bounded drain:
+
+1. **No new work is scheduled.** The queue stops claiming rounds as soon as
+   shutdown starts; queued rounds stay persisted for the next run.
+2. **In-flight work drains, bounded.** The active tick gets up to
+   `KEEPER_SHUTDOWN_TIMEOUT_MS` (default `30000`) to finish. A tick that
+   finishes inside the bound is recorded exactly as usual — queue
+   completion, lease release on terminal success, and checkpoint steps
+   recorded by the keeper phases for work observed to complete.
+3. **Unfinished work is reported, never marked complete.** A tick that
+   outlives the bound is released back to `queued` with a
+   `Shutdown timeout` error, its lease is kept until expiry (the hung job
+   may still land on-chain, so no other watcher may race it), and no
+   checkpoint step is recorded for it. Its late completion, if any, does
+   not retroactively mark the round complete — restart reconciliation
+   (hash verification + on-chain status) decides what actually landed.
+4. **Repeated shutdown is safe.** Duplicate signals/calls join the same
+   shutdown and return the same report; the first request's signal and
+   drain bound win. Signal listeners and drain/poll timers are removed
+   when the loop exits.
+
+The watch loop resolves with a shutdown report, also logged as
+`watch: shutdown report {...}`:
+
+| Field | Meaning |
+|-------|---------|
+| `signal` | `SIGINT` / `SIGTERM` / `abort`, or `null` for programmatic shutdown |
+| `completed` | Round ids whose tick finished after shutdown started |
+| `failed` | Round ids whose tick failed after shutdown started (retryable) |
+| `unfinished` | Round ids not completed by this process (timed-out in-flight plus still-queued); nothing here was marked complete |
+| `timedOut` | The drain bound elapsed with work still in flight |
+| `drainTimeoutMs` | The bound that was applied |
+
+In watch mode a timed-out drain exits with code `1`; the one-shot keeper
+exits `130` (SIGINT) / `143` (SIGTERM) when its pass is left unfinished,
+and `0` when the pass drains inside the bound.
+
+### Reproducible example
+
+Deterministic (fake clock/scheduler, deferred job) — save as
+`shutdown-example.ts` in `services/keeper/` and run
+`node --import tsx shutdown-example.ts`:
+
+```ts
+import { createFakeTime } from "@sub-rosa/time";
+import { createGracefulShutdown } from "./src/watch-loop.js";
+
+const { clock, scheduler } = createFakeTime(1_700_000_000_000);
+const shutdown = createGracefulShutdown({ drainTimeoutMs: 200, clock, scheduler });
+
+let finishRound!: () => void;
+const round = new Promise<void>((resolve) => { finishRound = resolve; });
+void shutdown.track("round:1", round);
+
+const reportPromise = shutdown.shutdown({ signal: "SIGINT" });
+finishRound(); // in-flight work completes inside the drain bound
+console.log(JSON.stringify(await reportPromise));
+```
+
+Expected output:
+
+```json
+{"signal":"SIGINT","reason":"SIGINT","completed":["round:1"],"failed":[],"unfinished":[],"timedOut":false,"drainTimeoutMs":200,"startedAt":"2023-11-14T22:13:20.000Z","finishedAt":"2023-11-14T22:13:20.000Z"}
+```
+
+If `finishRound()` is never called and fake time advances past 200ms, the
+same program instead reports `"completed":[]`,
+`"unfinished":["round:1"]`, and `"timedOut":true`.
