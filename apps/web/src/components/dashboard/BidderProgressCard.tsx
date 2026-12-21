@@ -82,7 +82,13 @@ export function BidderProgressCard({ data }: { data: DashboardData }) {
                       {usdc(bidder.escrowUsdc)} USDC
                     </td>
                     <td className="dashboard-numeric-cell">
-                      {bidder.bidUsdc !== null ? `${usdc(bidder.bidUsdc)} USDC` : "—"}
+                      {bidder.revealed && bidder.bidUsdc !== null ? (
+                        `${usdc(bidder.bidUsdc)} USDC`
+                      ) : bidder.committed ? (
+                        <span className="dashboard-sealed-value">sealed</span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td>
                       <BidderStatusIndicator

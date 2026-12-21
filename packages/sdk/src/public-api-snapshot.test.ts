@@ -69,6 +69,7 @@ const EXPECTED_EXPORTS = [
   "describeNetworkPassphraseMismatch",
   "diffContractErrorMapping",
   "evaluatePreflight",
+  "evaluatePreflightBudget",
   "evaluateEscrowConservation",
   "expectedRoundEventSequence",
   "fetchContractWasmHash",

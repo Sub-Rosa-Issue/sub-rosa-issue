@@ -13,6 +13,7 @@ import { MandateCapLab } from "../components/MandateCapLab";
 import { ObserverView } from "../components/ObserverView";
 import { OutcomePanel } from "../components/OutcomePanel";
 import { SettlementRail } from "../components/SettlementRail";
+import { TraceComparePanel } from "../components/TraceComparePanel";
 import type { UseCase, UseCaseId } from "../config/useCases";
 import { USE_CASES } from "../config/useCases";
 import { DEMO_TRACE } from "../demo/trace";
@@ -38,7 +39,7 @@ import { LOGO_SRC } from "../lib/chain";
 import { ConfettiBurst } from "../ui/Confetti";
 import { CountUp } from "../ui/CountUp";
 
-type DemoMode = "live" | "evidence";
+type DemoMode = "live" | "evidence" | "compare";
 
 function FlowSteps({
   address,
@@ -866,11 +867,13 @@ export function DemoPage({
   const session = useRoundSession(active);
   const traceHealth = useTraceHealth();
   const sidebarDrand =
-    mode === "evidence"
-      ? { mode: "proof" as const, targetRound: DEMO_TRACE.meta.revealRound }
-      : session.roundId != null
-        ? { mode: "live-round" as const, targetRound: session.targetRound }
-        : { mode: "idle" as const, targetRound: null };
+    mode === "compare"
+      ? { mode: "idle" as const, targetRound: null }
+      : mode === "evidence"
+        ? { mode: "proof" as const, targetRound: DEMO_TRACE.meta.revealRound }
+        : session.roundId != null
+          ? { mode: "live-round" as const, targetRound: session.targetRound }
+          : { mode: "idle" as const, targetRound: null };
 
   return (
     <div className="app-page">
@@ -904,6 +907,18 @@ export function DemoPage({
                 <motion.span layoutId="mode-pill" className="mode-pill" />
               ) : null}
               Evidence
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "compare"}
+              className={mode === "compare" ? "active" : ""}
+              onClick={() => setMode("compare")}
+            >
+              {mode === "compare" ? (
+                <motion.span layoutId="mode-pill" className="mode-pill" />
+              ) : null}
+              Compare
             </button>
           </div>
 
@@ -944,8 +959,10 @@ export function DemoPage({
                   onCelebrate={() => setConfettiTick((t) => t + 1)}
                   traceHealthy={traceHealth.ok}
                 />
-              ) : (
+              ) : mode === "evidence" ? (
                 <EvidencePanel errorCode={traceHealth.ok ? undefined : traceHealth.errorCode} />
+              ) : (
+                <TraceComparePanel />
               )}
             </motion.section>
           </AnimatePresence>

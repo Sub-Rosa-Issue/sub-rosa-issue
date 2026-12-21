@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Sub Rosa contributors
+import { useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useDashboardData } from "../hooks/useDashboardData";
+import {
+  DashboardSnapshotImportError,
+  readDashboardSnapshotFile,
+} from "../dashboard/snapshot-import";
 import { LOGO_SRC } from "../lib/chain";
 import {
   RoundStatusCard,
@@ -49,9 +54,88 @@ function LoadingState() {
   );
 }
 
+function formatRecordedAt(value: string): string {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(parsed);
+}
+
+function RecordedSnapshotBanner({ recordedAt }: { recordedAt: string }) {
+  return (
+    <div className="dashboard-recorded-banner" role="status">
+      <strong>Recorded snapshot</strong>
+      <span>
+        Live polling is paused. Showing data recorded at{" "}
+        {formatRecordedAt(recordedAt)}.
+      </span>
+    </div>
+  );
+}
+
+function SnapshotImportErrorBanner({
+  error,
+}: {
+  error: DashboardSnapshotImportError;
+}) {
+  return (
+    <div className="dashboard-import-error" role="alert">
+      <strong>Could not inspect snapshot</strong>
+      <p>{error.message}</p>
+      {error.issues.length > 0 && (
+        <ul>
+          {error.issues.map((issue) => (
+            <li key={issue}>{issue}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const { data, loading, error, stale, refetch, snapshot } = useDashboardData();
+  const {
+    data,
+    loading,
+    error,
+    stale,
+    refetch,
+    snapshot,
+    source,
+    recordedAt,
+    importSnapshot,
+    exitInspection,
+  } = useDashboardData();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<DashboardSnapshotImportError | null>(
+    null,
+  );
+  const inspecting = source === "recorded";
+
+  async function onSnapshotFile(file: File | undefined): Promise<void> {
+    if (!file) return;
+    setImportError(null);
+    setImporting(true);
+    try {
+      const recorded = await readDashboardSnapshotFile(file);
+      importSnapshot(recorded);
+    } catch (e) {
+      setImportError(
+        e instanceof DashboardSnapshotImportError
+          ? e
+          : new DashboardSnapshotImportError(
+              "invalid_json",
+              "Could not read the selected dashboard snapshot",
+            ),
+      );
+    } finally {
+      setImporting(false);
+    }
+  }
 
   const transition = reduce
     ? { duration: 0 }
@@ -70,13 +154,43 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
           <span>Sub Rosa</span>
         </button>
         <div className="dashboard-nav-actions">
+          <input
+            ref={fileInputRef}
+            className="dashboard-file-input"
+            type="file"
+            accept=".json,application/json"
+            aria-label="Saved dashboard snapshot JSON file"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              void onSnapshotFile(file);
+            }}
+          />
+          {inspecting ? (
+            <button
+              type="button"
+              className="secondary-action compact"
+              onClick={exitInspection}
+            >
+              Exit snapshot
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="secondary-action compact"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+            >
+              {importing ? "Reading..." : "Inspect snapshot"}
+            </button>
+          )}
           <button
             type="button"
             className="secondary-action compact"
             onClick={refetch}
-            disabled={loading}
+            disabled={loading || inspecting}
           >
-            {loading ? "Refreshing..." : "Refresh"}
+            {loading ? "Refreshing..." : inspecting ? "Live paused" : "Refresh"}
           </button>
           <button type="button" className="secondary-action compact" onClick={goHome}>
             Back to home
@@ -95,7 +209,9 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <p>Real-time keeper actions and settlement status</p>
       </motion.header>
 
-      {stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
+      {inspecting && recordedAt && <RecordedSnapshotBanner recordedAt={recordedAt} />}
+      {importError && <SnapshotImportErrorBanner error={importError} />}
+      {!inspecting && stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
 
       {loading && !data ? (
         <LoadingState />

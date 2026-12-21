@@ -92,6 +92,43 @@ const report = await runMainnetReadiness(
 Readiness never needs a secret key: the client is read-only and balance checks
 take public keys (`OPERATOR_PUBLIC_KEY`, `KEEPER_PUBLIC_KEY`, `BIDDER_PUBLIC_KEY`).
 
+## Dry-run resource budget
+
+`evaluatePreflightBudget` turns one `evaluatePreflight` result into a typed
+budget report. Fees stay in stroops (`bigint`), resource counters stay in their
+own units, and every line carries `observed`, `threshold`, `headroom`, and a
+stable `reason` code. A measurement the simulation did not return is `null`
+with `measurement_missing`; a measured zero stays `0`. The function is pure and
+never builds, signs, or submits a transaction.
+
+```ts
+import { evaluatePreflightBudget } from "@sub-rosa/sdk";
+
+const preflight = await client.preflightCommit({
+  roundId: 1,
+  sealed: { commitment, ciphertext, auditorBlob, sealRound },
+  escrow: 1_000_000n,
+});
+
+const budget = evaluatePreflightBudget(preflight, {
+  totalFeeStroops: 30_000n,
+  instructions: 200_000,
+  readWriteEntries: 0,
+});
+
+budget.lines.find((line) => line.resource === "instructions");
+// {
+//   resource: "instructions",
+//   unit: "instructions",
+//   observed: 150000,
+//   threshold: 200000,
+//   headroom: 50000,
+//   reason: "within_budget"
+// }
+
+budget.withinBudget; // false when any supplied threshold is exceeded
+```
+
 ## Commands
 
 ```bash
