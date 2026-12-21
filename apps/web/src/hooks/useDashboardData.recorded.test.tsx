@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Sub Rosa contributors
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { createFakeTime } from "@sub-rosa/time";
 
@@ -76,11 +75,9 @@ async function mount(
 
   await act(async () => {
     renderer = create(
-      createElement(
-        TimeProvider,
-        { value: fake },
-        createElement(Harness),
-      ),
+      <TimeProvider value={fake}>
+        <Harness />
+      </TimeProvider>,
     );
   });
 

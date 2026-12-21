@@ -13,7 +13,7 @@ import {
 } from "./trace-compare";
 
 function cloneTrace(): DemoTrace {
-  return structuredClone(DEMO_TRACE) as DemoTrace;
+  return structuredClone(DEMO_TRACE) as unknown as DemoTrace;
 }
 
 test("unchanged traces compare equal", () => {
