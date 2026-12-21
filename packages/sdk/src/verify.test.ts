@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { StrKey } from "@stellar/stellar-sdk";
 import { commitment } from "@sub-rosa/tlock";
 import { verifyReceipt } from "./verify.js";
-import { verifyReceiptEvents } from "./receipt-events.js";
+import { buildReceiptTimeline, verifyReceiptEvents } from "./receipt-events.js";
 import { expectedRoundEventSequence, ROUND_EVENT_PHASE_BY_NAME } from "@sub-rosa/round-bindings/event-snapshot";
 import { networkFingerprint, type RoundReceipt, type RoundReceiptEvent } from "./receipt.js";
 
@@ -263,4 +263,64 @@ test("version rejection still short-circuits before event checks", () => {
   assert.equal(result.valid, false);
   assert.equal(result.issues.length, 1);
   assert.equal(result.issues[0].code, "unsupported_version");
+});
+
+test("receipt timeline groups same-ledger commits while retaining their source order", () => {
+  const receipt = makeValidV1Receipt();
+  const commit = receipt.events.find((event) => event.name === "commit")!;
+  receipt.events.splice(2, 0, { ...commit });
+  const verification = verifyReceipt(receipt);
+  assert.equal(verification.valid, true);
+
+  const timeline = buildReceiptTimeline(receipt, verification);
+  assert.ok(timeline);
+  const commitPhase = timeline.phases.find((group) => group.phase === "bid-commit");
+  assert.ok(commitPhase);
+  assert.equal(commitPhase.eventCount, 2);
+  assert.equal(commitPhase.ledgers[0]?.eventCount, 2);
+  assert.deepEqual(commitPhase.ledgers[0]?.events, ["commit", "commit"]);
+  assert.deepEqual(timeline.ledgerSpan, { first: 100, last: 105 });
+});
+
+test("receipt timeline supports a verified voided round", () => {
+  const receipt = makeValidV1Receipt();
+  receipt.status = "Voided";
+  receipt.winner = null;
+  receipt.winningValue = null;
+  for (const bidder of receipt.bidders) {
+    const bid = receipt.bids[bidder]!;
+    bid.revealedValue = null;
+    bid.nonce = null;
+    bid.hashValid = null;
+    bid.valid = false;
+    bid.settled = false;
+  }
+  const created = receipt.events.find((event) => event.name === "created")!;
+  receipt.events = [
+    created,
+    {
+      ...created,
+      name: "voided",
+      phase: ROUND_EVENT_PHASE_BY_NAME.voided,
+      ledger: created.ledger + 1,
+    },
+  ];
+  const verification = verifyReceipt(receipt);
+  assert.equal(verification.valid, true, JSON.stringify(verification.issues));
+  const timeline = buildReceiptTimeline(receipt, verification);
+  assert.ok(timeline);
+  assert.equal(timeline.status, "Voided");
+  assert.deepEqual(timeline.phases.map((group) => group.phase), [
+    "round-created",
+    "round-finalized",
+  ]);
+  assert.deepEqual(timeline.phases[1]?.ledgers[0]?.events, ["voided"]);
+});
+
+test("rejected receipt evidence produces no timeline", () => {
+  const receipt = makeValidV1Receipt();
+  receipt.events = receipt.events.filter((event) => event.name !== "settled");
+  const verification = verifyReceipt(receipt);
+  assert.equal(verification.valid, false);
+  assert.equal(buildReceiptTimeline(receipt, verification), null);
 });

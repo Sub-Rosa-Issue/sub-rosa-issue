@@ -7,8 +7,11 @@ import {
   buildKeeperStatus,
   buildRoundStatus,
   checkHealth,
+  buildKeeperProgressReport,
+  deriveKeeperProgressView,
   type BuildStatusSource,
 } from "./status.js";
+import { UNKNOWN_CHECKPOINT_TIMESTAMP } from "./checkpoint.js";
 import type { GuardSkipRecord } from "./settlement-guard.js";
 import type { WatchedRound } from "./store.js";
 
@@ -152,6 +155,113 @@ describe("buildKeeperStatus — empty state", () => {
     assert.equal(res.health.drand, "ok");
     assert.ok(typeof res.uptimeSeconds === "number");
     assert.ok(res.now.length > 0);
+  });
+});
+
+describe("keeper progress report", () => {
+  const nowMs = 1_700_000_000_000;
+  const checkpointAt = (ageSeconds: number) =>
+    new Date(nowMs - ageSeconds * 1000).toISOString();
+
+  it("classifies an expected Drand wait within its threshold", () => {
+    const progress = deriveKeeperProgressView({
+      status: "Open",
+      phase: "awaiting-drand",
+      checkpointAt: checkpointAt(5 * 60),
+      retryCount: 0,
+      nowMs,
+    });
+    assert.equal(progress.classification, "waiting");
+    assert.equal(progress.elapsedSeconds, 5 * 60);
+    assert.equal(progress.reviewAfterSeconds, 30 * 60);
+
+    const retrying = deriveKeeperProgressView({
+      status: "Open",
+      phase: "awaiting-drand",
+      checkpointAt: checkpointAt(60),
+      retryCount: 3,
+      nowMs,
+    });
+    assert.equal(retrying.classification, "overdue for review");
+  });
+
+  it("flags a stale active round for review", () => {
+    const progress = deriveKeeperProgressView({
+      status: "Open",
+      phase: "awaiting-drand",
+      checkpointAt: checkpointAt(31 * 60),
+      retryCount: 0,
+      nowMs,
+    });
+    assert.equal(progress.classification, "overdue for review");
+    assert.equal(progress.elapsedSeconds, 31 * 60);
+  });
+
+  it("requires a valid checkpoint timestamp for active progress", () => {
+    const progress = deriveKeeperProgressView({
+      status: "Revealing",
+      phase: "revealing",
+      checkpointAt: null,
+      retryCount: 3,
+      nowMs,
+    });
+    assert.equal(progress.classification, "insufficient evidence");
+    assert.equal(progress.elapsedSeconds, null);
+
+    const legacy = deriveKeeperProgressView({
+      status: "Open",
+      phase: "awaiting-drand",
+      checkpointAt: UNKNOWN_CHECKPOINT_TIMESTAMP,
+      retryCount: 0,
+      nowMs,
+    });
+    assert.equal(legacy.classification, "insufficient evidence");
+
+    const unresolved = deriveKeeperProgressView({
+      status: "Unknown",
+      phase: "awaiting-drand",
+      checkpointAt: checkpointAt(60),
+      retryCount: 0,
+      nowMs,
+    });
+    assert.equal(unresolved.classification, "insufficient evidence");
+  });
+
+  it("keeps a completed round terminal even when its checkpoint is old", () => {
+    const progress = deriveKeeperProgressView({
+      status: "Settled",
+      phase: "complete",
+      checkpointAt: checkpointAt(90 * 24 * 60 * 60),
+      retryCount: 0,
+      nowMs,
+    });
+    assert.equal(progress.classification, "terminal");
+    assert.equal(progress.elapsedSeconds, 90 * 24 * 60 * 60);
+  });
+
+  it("orders the report by elapsed time and leaves missing evidence last", () => {
+    const clock = createFakeTime(nowMs).clock;
+    const rounds = [
+      { roundId: "2", lastStatus: "Open", phase: "awaiting-drand", retryCount: 0 },
+      { roundId: "1", lastStatus: "Revealing", phase: "revealing", retryCount: 0 },
+    ] as WatchedRound[];
+    const report = buildKeeperProgressReport(
+      rounds,
+      {
+        rounds: {
+          "1": {
+            roundId: "1",
+            completedSteps: [],
+            lastCompletedStep: null,
+            lastTransactionHash: null,
+            stepHashes: {},
+            updatedAt: checkpointAt(60),
+          },
+        },
+      },
+      clock,
+    );
+    assert.deepEqual(report.map((entry) => entry.roundId), ["1", "2"]);
   });
 });
 

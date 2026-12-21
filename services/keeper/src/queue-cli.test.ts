@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -28,7 +34,10 @@ test("queue CLI rejects an invalid round ID without persisting it", () => {
   }
 });
 
-test("queue CLI claims a round once and only its owner can release it", () => {
+test(
+  "queue CLI claims a round once and only its owner can release it",
+  { timeout: 30_000 },
+  () => {
   const tempDir = mkdtempSync(join(tmpdir(), "sub-rosa-queue-"));
   const storePath = join(tempDir, "keeper-store.json");
   const baseEnv = {
@@ -75,4 +84,91 @@ test("queue CLI claims a round once and only its owner can release it", () => {
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
-});
+  },
+);
+
+test(
+  "queue progress prints sorted read-only JSON from the store and checkpoint",
+  { timeout: 30_000 },
+  () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "sub-rosa-queue-progress-"));
+    const storePath = join(tempDir, "keeper-store.json");
+    const checkpointPath = join(tempDir, "checkpoint.json");
+    writeFileSync(
+      storePath,
+      JSON.stringify({
+        rounds: {
+          "1": {
+            roundId: "1",
+            lastStatus: "Open",
+            phase: "awaiting-drand",
+            retryCount: 0,
+          },
+          "2": {
+            roundId: "2",
+            lastStatus: "Settled",
+            phase: "complete",
+            retryCount: 0,
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      checkpointPath,
+      JSON.stringify({
+        version: 1,
+        network: "Test SDF Network ; September 2015",
+        contractId: "CTEST",
+        rounds: {
+          "1": {
+            roundId: "1",
+            completedSteps: [],
+            lastCompletedStep: null,
+            lastTransactionHash: null,
+            stepHashes: {},
+            updatedAt: "2020-01-01T00:00:00.000Z",
+          },
+          "2": {
+            roundId: "2",
+            completedSteps: ["settle"],
+            lastCompletedStep: "settle",
+            lastTransactionHash: null,
+            stepHashes: {},
+            updatedAt: "2019-01-01T00:00:00.000Z",
+          },
+        },
+      }),
+    );
+    const beforeStore = readFileSync(storePath, "utf8");
+    const beforeCheckpoint = readFileSync(checkpointPath, "utf8");
+
+    try {
+      const result = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "src/queue.ts", "progress", "--json"],
+        {
+          cwd: new URL("..", import.meta.url),
+          env: {
+            ...process.env,
+            KEEPER_STORE_PATH: storePath,
+            KEEPER_CHECKPOINT_PATH: checkpointPath,
+          },
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const report = JSON.parse(result.stdout) as Array<{
+        roundId: string;
+        classification: string;
+        elapsedSeconds: number | null;
+      }>;
+      assert.deepEqual(report.map((entry) => entry.roundId), ["2", "1"]);
+      assert.equal(report[0]?.classification, "terminal");
+      assert.equal(report[1]?.classification, "overdue for review");
+      assert.equal(readFileSync(storePath, "utf8"), beforeStore);
+      assert.equal(readFileSync(checkpointPath, "utf8"), beforeCheckpoint);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  },
+);

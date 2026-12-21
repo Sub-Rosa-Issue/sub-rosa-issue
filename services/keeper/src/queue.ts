@@ -1,11 +1,21 @@
 import { normalizeError } from "@sub-rosa/logging/errors";
 // Copyright (c) 2026 Sub Rosa contributors
-import { createLogger } from '@sub-rosa/logging';
+import { createLogger, writeData } from '@sub-rosa/logging';
 const diagnostics = createLogger("services.keeper.src.queue");
+import {
+  DEFAULT_CHECKPOINT_PATH,
+  readCheckpointFile,
+} from "./checkpoint.js";
+import {
+  buildKeeperProgressReport,
+  type KeeperProgressReportEntry,
+} from "./status.js";
+import { systemClock } from "@sub-rosa/time";
 import {
   KeeperStore,
   normalizeRoundId,
   compareRoundIds,
+  parseLeaseMs,
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
@@ -150,11 +160,27 @@ Usage: npm run queue <command> [args]
 Commands:
   add <roundId>      Add a round to the watched queue
   list               List all watched rounds and their status
+  progress [--json]  Report elapsed progress without changing watcher state
   remove <roundId>   Remove a round from the queue
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
 `);
   process.exit(1);
+}
+
+function formatProgressReport(entries: KeeperProgressReportEntry[]): string {
+  if (entries.length === 0) return "No watched rounds.";
+  return entries
+    .map((entry) => {
+      const elapsed =
+        entry.elapsedSeconds === null ? "unknown" : `${entry.elapsedSeconds}s`;
+      return [
+        `Round ${entry.roundId}: ${entry.classification}`,
+        `  phase: ${entry.phase ?? "unknown"}; status: ${entry.status}`,
+        `  elapsed: ${elapsed}; retries: ${entry.retryCount}`,
+      ].join("\n");
+    })
+    .join("\n");
 }
 
 function main() {
@@ -196,6 +222,23 @@ function main() {
       const leased = lease ? ` [lease: ${lease.owner} until ${lease.expiresAtMs}]` : "";
       diagnostics.info("round", `- Round ${r.roundId}${contract}: ${r.lastStatus}${extra}${err} [retries: ${r.retryCount}]${leased}`);
     }
+  } else if (cmd === "progress") {
+    const invalidArgs = args.slice(1).filter((arg) => arg !== "--json");
+    if (invalidArgs.length > 0 || args.filter((arg) => arg === "--json").length > 1) {
+      usage();
+    }
+    const checkpointPath =
+      process.env.KEEPER_CHECKPOINT_PATH ?? DEFAULT_CHECKPOINT_PATH;
+    const report = buildKeeperProgressReport(
+      store.listRounds(),
+      readCheckpointFile(checkpointPath),
+      systemClock,
+    );
+    writeData(
+      args.includes("--json")
+        ? JSON.stringify(report, null, 2)
+        : formatProgressReport(report),
+    );
   } else if (cmd === "remove") {
     const rawRoundId = args[1];
     if (!rawRoundId) {
