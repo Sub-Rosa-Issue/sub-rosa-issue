@@ -41,7 +41,7 @@ export function SettlementCard({ data }: { data: DashboardData }) {
       <div className="dashboard-card-body">
         {isVoided ? (
           <p className="dashboard-voided-message">
-            Round was voided. All escrow has been refunded to bidders.
+            Round was voided. Refund figures reflect the dashboard snapshot only.
           </p>
         ) : (
           <>

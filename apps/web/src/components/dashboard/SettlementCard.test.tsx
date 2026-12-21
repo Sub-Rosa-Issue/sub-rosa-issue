@@ -19,7 +19,8 @@ for (const status of ["Open", "Revealing", "Cleared"] satisfies RoundStatus[]) {
 test("voided rounds explain refunds without winner details", () => {
   const html = render({ status: "Voided" });
   assert.match(html, />Voided</);
-  assert.match(html, /All escrow has been refunded to bidders/);
+  assert.match(html, /Refund figures reflect the dashboard snapshot only/);
+  assert.doesNotMatch(html, /has been refunded/);
   assert.doesNotMatch(html, /dashboard-winner-section|Winning Bid/);
 });
 
@@ -145,4 +146,10 @@ test("round switch clears previous round outcome details and hides sealed values
   assert.match(switchedToVoided, /data-round-id="12"/);
   assert.match(switchedToVoided, /Balanced in snapshot/);
   assert.doesNotMatch(switchedToVoided, /GROUND10WINNER|444\.33|888\.77|GSEALED12/);
+});
+
+test("a void without settlement data does not claim that refunds completed", () => {
+  const html = render({ status: "Voided" }, null);
+  assert.match(html, /Incomplete/i);
+  assert.doesNotMatch(html, /has been refunded|Balanced in snapshot/);
 });
