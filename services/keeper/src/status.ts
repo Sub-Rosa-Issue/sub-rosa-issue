@@ -15,6 +15,7 @@ import {
 import { decideKeeperDryRunAction, type KeeperDryRunPhase } from "./dry-run.js";
 import { VOID_GRACE_SECONDS, type GuardSkipRecord } from "./settlement-guard.js";
 import type { WatchedRound } from "./store.js";
+import type { WatchDiagnosticHistory } from "./watch-diagnostics.js";
 
 export type RoundStatus =
   | "Unknown"
@@ -109,6 +110,8 @@ export interface BuildStatusSource {
   guardSkip?: (roundId: bigint) => GuardSkipRecord | null;
   /** Injectable wall clock. Default: systemClock. */
   time?: PartialTimeContext;
+  /** Optional bounded watch-loop attempt history. */
+  diagnostics?: WatchDiagnosticHistory;
 }
 
 async function countRevealed(

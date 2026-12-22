@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { createStatusHandler, createStatusServer } from "./status-server.js";
 import type { BuildStatusSource } from "./status.js";
 import type { WatchedRound } from "./store.js";
+import { WatchDiagnosticHistory } from "./watch-diagnostics.js";
 
 async function get(
   server: http.Server,
@@ -141,6 +142,7 @@ test("GET / returns service info", async () => {
     const body = res.body as Record<string, unknown>;
     assert.equal(body.service, "sub-rosa-keeper-status");
     assert.ok(Array.isArray(body.endpoints));
+    assert.ok((body.endpoints as string[]).includes("GET /status/rounds/:id/attempts"));
   });
 });
 
@@ -383,4 +385,62 @@ test("rejects non-GET methods with 405 and Allow: GET at the server boundary", a
       assert.deepEqual(body.allow, ["GET"]);
     }
   });
+});
+
+test("GET /status/rounds/:id/attempts returns a bounded newest-first read-only view", async () => {
+  const fakeTime = createFakeTime(1_700_000_000_000);
+  const diagnostics = new WatchDiagnosticHistory({
+    capacity: 5,
+    maxPageSize: 2,
+    clock: fakeTime.clock,
+  });
+  diagnostics.record({
+    roundId: 1n,
+    step: "settle",
+    durationMs: 10,
+    outcome: "retryable_failure",
+    error: "secret raw RPC error",
+    transaction: "signed-transaction-bytes",
+  } as never);
+  fakeTime.clock.advance(1000);
+  diagnostics.record({ roundId: 1n, step: "settle", durationMs: 20, outcome: "success" });
+  fakeTime.clock.advance(1000);
+  diagnostics.record({ roundId: 1n, step: "settle", durationMs: 30, outcome: "success" });
+
+  const res = await invokeHandler(
+    makeSource({ diagnostics }),
+    "/status/rounds/1/attempts?limit=99",
+  );
+  assert.equal(res.status, 200);
+  const body = res.body as Record<string, unknown>;
+  assert.equal(body.roundId, "1");
+  assert.equal(body.total, 3);
+  assert.equal(body.maxPageSize, 2);
+  assert.equal(body.limit, 2);
+  const attempts = body.attempts as Array<Record<string, unknown>>;
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts.map((a) => a.durationMs), [30, 20]);
+  assert.deepEqual(attempts.map((a) => a.outcome), ["success", "success"]);
+  assert.deepEqual(
+    Object.keys(attempts[0]).sort(),
+    ["durationMs", "outcome", "roundId", "step", "timestamp"],
+  );
+  const serialized = JSON.stringify(res.body);
+  assert.doesNotMatch(serialized, /secret raw RPC error|signed-transaction-bytes/);
+});
+
+test("GET /status/rounds/:id/attempts returns an empty page when diagnostics are unavailable", async () => {
+  const res = await invokeHandler(makeSource(), "/status/rounds/1/attempts");
+  assert.equal(res.status, 200);
+  const body = res.body as Record<string, unknown>;
+  assert.equal(body.roundId, "1");
+  assert.deepEqual(body.attempts, []);
+  assert.equal(body.total, 0);
+});
+
+test("GET /status/rounds/:id/attempts rejects invalid limits and round ids", async () => {
+  const badLimit = await invokeHandler(makeSource(), "/status/rounds/1/attempts?limit=0");
+  assert.equal(badLimit.status, 400);
+  const badRound = await invokeHandler(makeSource(), "/status/rounds/0/attempts");
+  assert.equal(badRound.status, 400);
 });

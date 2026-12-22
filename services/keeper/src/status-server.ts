@@ -9,6 +9,12 @@ import { resolveTimeContext, systemClock, systemScheduler, systemTime } from "@s
 
 import type { StatusReader } from "./status.js";
 import { buildKeeperStatus, type BuildStatusSource } from "./status.js";
+import {
+  DEFAULT_WATCH_ATTEMPTS_PAGE_SIZE,
+  DEFAULT_WATCH_DIAGNOSTIC_CAPACITY,
+  emptyRoundAttemptsView,
+  type WatchDiagnosticHistory,
+} from "./watch-diagnostics.js";
 
 export interface StatusServerConfig {
   logger?: Logger;
@@ -22,6 +28,8 @@ export interface StatusServerConfig {
   settleIndicator?: (roundId: bigint) => import("./status.js").SettlementIndicator;
   /** Typed settlement-guard refusal for a round, if the guard held it back. */
   guardSkip?: (roundId: bigint) => import("./settlement-guard.js").GuardSkipRecord | null;
+  /** Optional bounded watch-loop attempt history. */
+  diagnostics?: WatchDiagnosticHistory;
   epochMs?: number;
 }
 
@@ -81,6 +89,7 @@ function makeRoutes(src: BuildStatusSource): Route[] {
     epochMs: src.epochMs,
     settleIndicator: src.settleIndicator,
     guardSkip: src.guardSkip,
+    diagnostics: src.diagnostics,
   });
 
   return [
@@ -121,6 +130,57 @@ function makeRoutes(src: BuildStatusSource): Route[] {
     },
     {
       method: "GET",
+      pattern: /^\/status\/rounds\/(\d+)\/attempts\/?$/,
+      handler: async (url) => {
+        const match = /^\/status\/rounds\/(\d+)\/attempts\/?$/.exec(url.pathname);
+        const rawRoundId = match?.[1];
+        if (!rawRoundId) {
+          return { status: 400, body: { error: "invalid round id" } };
+        }
+        let roundId: bigint;
+        try {
+          roundId = BigInt(rawRoundId);
+        } catch {
+          return { status: 400, body: { error: "invalid round id" } };
+        }
+        if (roundId <= 0n) {
+          return { status: 400, body: { error: "invalid round id" } };
+        }
+
+        let limit: number | undefined;
+        const rawLimit = url.searchParams.get("limit");
+        if (rawLimit !== null) {
+          if (!/^\d+$/.test(rawLimit) || Number(rawLimit) <= 0) {
+            return { status: 400, body: { error: "invalid limit" } };
+          }
+          limit = Number(rawLimit);
+        }
+
+        if (!src.diagnostics) {
+          const maxPageSize = DEFAULT_WATCH_ATTEMPTS_PAGE_SIZE;
+          const view = emptyRoundAttemptsView(
+            roundId.toString(),
+            maxPageSize,
+            DEFAULT_WATCH_DIAGNOSTIC_CAPACITY,
+          );
+          return {
+            status: 200,
+            body: { ...view, limit: limit !== undefined ? Math.min(limit, maxPageSize) : view.limit },
+          };
+        }
+
+        try {
+          return {
+            status: 200,
+            body: src.diagnostics.forRound(roundId, limit !== undefined ? { limit } : {}),
+          };
+        } catch {
+          return { status: 400, body: { error: "invalid attempt query" } };
+        }
+      },
+    },
+    {
+      method: "GET",
       pattern: /^\/status\/health\/?$/,
       handler: async () => {
         const full = await buildKeeperStatus(baseSource());
@@ -135,7 +195,7 @@ function makeRoutes(src: BuildStatusSource): Route[] {
           status: 200,
           body: {
             service: "sub-rosa-keeper-status",
-            endpoints: ["GET /status", "GET /status/rounds/:id", "GET /healthz", "GET /status/health"],
+            endpoints: ["GET /status", "GET /status/rounds/:id", "GET /status/rounds/:id/attempts", "GET /healthz", "GET /status/health"],
           },
         };
       },
@@ -192,6 +252,7 @@ export function createStatusHandler(config: StatusServerConfig): http.RequestLis
     network: config.network,
     settleIndicator: config.settleIndicator,
     guardSkip: config.guardSkip,
+    diagnostics: config.diagnostics,
     epochMs: config.epochMs ?? systemClock.nowMs(),
   };
 
@@ -215,6 +276,7 @@ export function createStatusHandler(config: StatusServerConfig): http.RequestLis
             available: [
               "GET /status",
               "GET /status/rounds/:id",
+              "GET /status/rounds/:id/attempts",
               "GET /healthz",
               "GET /status/health",
             ],
@@ -236,7 +298,7 @@ export function createStatusHandler(config: StatusServerConfig): http.RequestLis
         send(res, 404, {
           error: "not found",
           path: url.pathname,
-          available: ["GET /status", "GET /status/rounds/:id", "GET /healthz", "GET /status/health"],
+          available: ["GET /status", "GET /status/rounds/:id", "GET /status/rounds/:id/attempts", "GET /healthz", "GET /status/health"],
         });
         return;
       }

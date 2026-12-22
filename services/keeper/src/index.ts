@@ -105,6 +105,21 @@ export {
 export {
   resumeCheckpoint,
   runWatchLoop,
+  validateStoredCheckpoint,
+  isDefinitiveContractFailure,
   type ResumeCheckpointParams,
   type RunWatchLoopParams,
 } from "./watch-loop.js";
+export {
+  WatchDiagnosticHistory,
+  emptyRoundAttemptsView,
+  DEFAULT_WATCH_DIAGNOSTIC_CAPACITY,
+  DEFAULT_WATCH_ATTEMPTS_PAGE_SIZE,
+  type RecordWatchAttemptInput,
+  type RoundAttemptsPageOptions,
+  type RoundAttemptsView,
+  type WatchAttemptOutcome,
+  type WatchAttemptRecord,
+  type WatchAttemptStep,
+  type WatchDiagnosticHistoryOptions,
+} from "./watch-diagnostics.js";

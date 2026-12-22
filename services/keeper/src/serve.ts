@@ -32,7 +32,8 @@ import { quicknet } from "@sub-rosa/tlock";
 import { KeeperCheckpointStore } from "./checkpoint.js";
 import { createSettlementGuard } from "./settlement-guard.js";
 import { createStatusServer, withGracefulShutdown } from "./status-server.js";
-import { KeeperStore } from "./store.js";
+import { WatchDiagnosticHistory } from "./watch-diagnostics.js";
+import { generateLeaseOwner, KeeperStore, parseLeaseMs } from "./store.js";
 import { KeeperQueue } from "./queue.js";
 import { runWatchLoop } from "./watch-loop.js";
 
@@ -72,6 +73,7 @@ async function main() {
   const checkpoint = new KeeperCheckpointStore({ network: networkPassphrase, contractId });
   const settlementGuard = createSettlementGuard();
   const queue = new KeeperQueue(store, { contractId, network: networkPassphrase });
+  const diagnosticsHistory = new WatchDiagnosticHistory();
 
   let stopping = false;
   process.on("SIGINT", () => {
@@ -104,10 +106,11 @@ async function main() {
         return "terminal";
       },
       guardSkip: (rid) => settlementGuard.getEntry(rid)?.skip ?? null,
+      diagnostics: diagnosticsHistory,
     });
     // Pass empty signals so HTTP server shutdown is coordinated after watch loop completes
     statusHandle = withGracefulShutdown(server, []);
-    diagnostics.info("status-api-http", `· status API: http://${statusHost}:${statusPort} (GET /status, /status/rounds/:id, /healthz, /status/health)`);
+    diagnostics.info("status-api-http", `· status API: http://${statusHost}:${statusPort} (GET /status, /status/rounds/:id, /status/rounds/:id/attempts, /healthz, /status/health)`);
   } else {
     diagnostics.info("status-api-disabled-keeper-status-enable-false", "· status API disabled (KEEPER_STATUS_ENABLE=false)");
   }
@@ -131,6 +134,7 @@ async function main() {
     isStopping: () => stopping,
     owner: process.env.KEEPER_OWNER?.trim() || generateLeaseOwner(),
     leaseMs: parseLeaseMs(process.env.KEEPER_LEASE_MS),
+    diagnostics: diagnosticsHistory,
   });
 
   if (statusHandle) await statusHandle.close();
