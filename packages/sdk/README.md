@@ -104,6 +104,43 @@ pnpm mainnet:verify                                                 # settlement
 mainnet RPC, so CI can prove each mismatch field fails and a matching recording
 passes.
 
+## Estimating a round's simulation cost
+
+`summarizePreflightCosts(results)` reduces the results of `evaluatePreflight` (create, commit, reveal, settle, ...) into one report, so you can size a whole round before running an integration demo. It is pure and offline.
+
+```ts
+import { summarizePreflightCosts } from "@sub-rosa/sdk";
+
+const report = summarizePreflightCosts(results);
+report.operations.reveal?.metrics.instructions.peak; // "3400000"
+```
+
+- **Per operation and overall:** `attempts`, `succeeded`, `failed`, and for each of `baseFee`, `resourceFee`, `instructions`, `readOnlyEntries`, `readWriteEntries` a `total`, a `peak`, and how many successful samples reported it (`samples`) or did not (`missing`). Repeated operations, such as several reveals, add up.
+- **Base and resource fees stay separate**, exactly as the SDK reports them (`fee.transactionFee` and `fee.minResourceFee`). `combinedFee` is their plain sum over samples that reported both.
+- **Missing estimates mark the group `incomplete`**, with `missingMetrics` naming what is absent. An operation with no successful sample is also incomplete: there is nothing to estimate from.
+- **Failed operations are kept apart.** They are listed in `failures` with their kind, message and any partial estimate, and never enter a total or a peak, so a failed settle cannot look cheap.
+- **Exact integers.** Totals are computed with `bigint` and reported as decimal strings, so the report is JSON-safe and nothing passes through a double. A `number` input that is not an exact non-negative integer (above `2^53 - 1`, fractional or negative) is refused with `PreflightCostInputError`; pass a `bigint` for large values.
+
+Offline example (no RPC, no key):
+
+```bash
+pnpm --filter @sub-rosa/sdk exec tsx scripts/preflight-cost-example.ts
+```
+
+For the round in that script, the report includes:
+
+```json
+{
+  "reveal": { "attempts": 3, "resourceFee": { "total": "125000", "peak": "44000" },
+              "instructions": { "total": "6400000", "peak": "3400000", "samples": 2, "missing": 1 },
+              "incomplete": true },
+  "failures": [{ "index": 5, "operation": "settle", "kind": "contract_error",
+                 "message": "Contract rejected call: reveal window still open", "estimates": { "baseFee": "100" } }],
+  "combinedFee": { "total": "208500", "peak": "52100", "samples": 5, "missing": 0 },
+  "incomplete": true
+}
+```
+
 ## Keeper status client
 
 `KeeperStatusClient` caps status response bodies at `MAX_STATUS_RESPONSE_BYTES`

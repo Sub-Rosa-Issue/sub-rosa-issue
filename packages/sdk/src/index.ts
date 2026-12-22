@@ -19,6 +19,19 @@ export {
   contractErrorCode,
 } from "./preflight.js";
 export {
+  PREFLIGHT_COST_METRICS,
+  PREFLIGHT_COST_REPORT_VERSION,
+  PreflightCostInputError,
+  summarizePreflightCosts,
+  type PreflightCostFailure,
+  type PreflightCostGroup,
+  type PreflightCostInput,
+  type PreflightCostMetric,
+  type PreflightCostMetrics,
+  type PreflightCostReport,
+  type PreflightMetricSummary,
+} from "./preflight-cost.js";
+export {
   createOzChannelsSubmitter,
   createOzChannelsSubmitterFromEnv,
   type OzChannelsSubmitterConfig,
