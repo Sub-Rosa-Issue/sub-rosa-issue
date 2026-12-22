@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Sub Rosa contributors
 // Receipt verification tests with golden and tampered fixtures.
 
 import { test } from "node:test";
@@ -8,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { verifyReceipt, parseReceipt, serializeReceipt } from "@sub-rosa/sdk";
+import { MAX_RECEIPT_INPUT_BYTES } from "./input-limit.js";
 import { buildJsonOutput } from "./json-output.js";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +25,71 @@ test("golden fixture passes verification", () => {
   assert.equal(result.valid, true);
   assert.equal(result.computedWinner.address, receipt.winner);
   assert.equal(result.computedWinner.value?.toString(), receipt.winningValue);
+});
+
+// ── Ordered on-chain event verification (issue #379) ─────────────────────
+
+test("receipt missing the settle event fails verification", () => {
+  const receipt = loadFixture("tampered-events.json");
+  const result = verifyReceipt(receipt);
+  assert.equal(result.valid, false);
+  const missing = result.issues.filter((i) => i.code === "missing_events_required");
+  assert.equal(missing.length, 1);
+  assert.match(missing[0].message, /"settled"/);
+});
+
+test("reordered events fail verification", () => {
+  // Take the golden log and move "cleared" before "commit" — a sequence the
+  // ledger cannot produce.
+  const receipt = loadFixture("golden.json");
+  const commitIdx = receipt.events.findIndex((e) => e.name === "commit");
+  const clearedIdx = receipt.events.findIndex((e) => e.name === "cleared");
+  const tmp = receipt.events[commitIdx];
+  receipt.events[commitIdx] = receipt.events[clearedIdx];
+  receipt.events[clearedIdx] = tmp;
+  const result = verifyReceipt(receipt);
+  assert.equal(result.valid, false);
+  assert.ok(result.issues.some((i) => i.code === "event_not_in_ledger_order"));
+});
+
+test("a receipt from another contract fails verification", () => {
+  const receipt = loadFixture("golden.json");
+  const result = verifyReceipt(receipt, {
+    expectedContractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  });
+  assert.equal(result.valid, false);
+  const mismatch = result.issues.filter((i) => i.code === "event_contract_mismatch");
+  assert.equal(mismatch.length, 1);
+});
+
+test("a receipt from another network fails verification", () => {
+  const receipt = loadFixture("golden.json");
+  const result = verifyReceipt(receipt, {
+    expectedNetworkPassphrase: "Main SDF Network ; March 2025",
+  });
+  assert.equal(result.valid, false);
+  const mismatch = result.issues.filter((i) => i.code === "event_network_mismatch");
+  assert.equal(mismatch.length, 1);
+});
+
+test("duplicate settle events fail verification", () => {
+  const receipt = loadFixture("golden.json");
+  const settled = receipt.events.find((e) => e.name === "settled");
+  assert.ok(settled, "golden fixture must contain a settled event");
+  receipt.events.push({ ...settled, ledger: 999999 });
+  const result = verifyReceipt(receipt);
+  assert.equal(result.valid, false);
+  const dup = result.issues.filter((i) => i.code === "duplicate_settle_event");
+  assert.equal(dup.length, 1);
+});
+
+test("events still verify without any caller-supplied context", () => {
+  // The event checks are offline and context-free by default; contract id and
+  // network pinning only activate when the caller passes them.
+  const receipt = loadFixture("golden.json");
+  const result = verifyReceipt(receipt);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.issues, []);
 });
 
 test("tampered winner: wrong winner address fails", () => {
@@ -136,14 +203,26 @@ test("JSON mode: invalid receipt includes error codes in errors array", () => {
   const result = verifyReceipt(receipt);
   const out = buildJsonOutput(receipt, result, null);
   assert.equal(out.valid, false);
-  assert.equal(typeof out.receiptId, "string");
-  assert.equal(out.roundId, receipt.roundId);
+  // Fail closed: an invalid receipt must not expose a receipt identity.
+  assert.equal(out.receiptId, null);
+  assert.equal(out.roundId, null);
   assert.ok(out.errors.some((e) => e.code === "winner_mismatch"));
   assert.equal(out.warnings.length, 0);
 });
 
+test("JSON mode: event errors surface in the errors array", () => {
+  const receipt = loadFixture("tampered-events.json");
+  const result = verifyReceipt(receipt);
+  const out = buildJsonOutput(receipt, result, null);
+  assert.equal(out.valid, false);
+  assert.ok(out.errors.some((e) => e.code === "missing_events_required"));
+});
+
 test("JSON mode: malformed input produces parse_error with null ids", () => {
-  const out = buildJsonOutput(null, null, "SyntaxError: Unexpected token < in JSON");
+  const out = buildJsonOutput(null, null, {
+    code: "parse_error",
+    message: "SyntaxError: Unexpected token < in JSON",
+  });
   assert.equal(out.valid, false);
   assert.equal(out.receiptId, null);
   assert.equal(out.roundId, null);
@@ -250,4 +329,82 @@ test("CLI: --verify-artifact-checksum with missing artifact file fails", () => {
   } finally {
     try { unlinkSync(receiptPath); } catch {}
   }
+});
+
+test("CLI: verify accepts an exact-limit receipt file", () => {
+  const receiptJson = readFileSync(resolve(DIR, "fixtures", "golden.json"), "utf-8");
+  const paddingNeeded = MAX_RECEIPT_INPUT_BYTES - Buffer.byteLength(receiptJson, "utf-8");
+  assert.ok(paddingNeeded >= 0, "golden fixture must fit inside MAX_RECEIPT_INPUT_BYTES");
+  const exactLimitJson = receiptJson + " ".repeat(paddingNeeded);
+  assert.equal(Buffer.byteLength(exactLimitJson, "utf-8"), MAX_RECEIPT_INPUT_BYTES);
+
+  const receiptPath = resolve(DIR, "temp-receipt-exact-limit.json");
+  writeFileSync(receiptPath, exactLimitJson, "utf-8");
+  try {
+    const stdout = execSync(`node --import tsx ${resolve(DIR, "index.ts")} verify ${receiptPath}`, { encoding: "utf8" });
+    assert.match(stdout, /Verification: PASS/);
+  } finally {
+    try { unlinkSync(receiptPath); } catch {}
+  }
+});
+
+test("CLI: verify rejects an over-limit receipt file without echoing contents", () => {
+  const sentinel = "OVER_LIMIT_SENTINEL_SECRET_PAYLOAD";
+  const overLimitPayload = JSON.stringify({ sentinel }) + " ".repeat(MAX_RECEIPT_INPUT_BYTES);
+  assert.ok(Buffer.byteLength(overLimitPayload, "utf-8") > MAX_RECEIPT_INPUT_BYTES);
+
+  const receiptPath = resolve(DIR, "temp-receipt-over-limit.json");
+  writeFileSync(receiptPath, overLimitPayload, "utf-8");
+  try {
+    assert.throws(() => {
+      execSync(`node --import tsx ${resolve(DIR, "index.ts")} verify ${receiptPath} --json`, { stdio: "pipe" });
+    }, (err: any) => {
+      assert.equal(err.status, 1);
+      const stdout = err.stdout.toString();
+      const stderr = err.stderr.toString();
+      assert.ok(!stdout.includes(sentinel), "stdout must not echo rejected receipt contents");
+      assert.ok(!stderr.includes(sentinel), "stderr must not echo rejected receipt contents");
+      const parsed = JSON.parse(stdout);
+      assert.equal(parsed.valid, false);
+      assert.equal(parsed.errors[0].code, "parse_error");
+      assert.match(parsed.errors[0].message, /exceeds maximum size/);
+      return true;
+    });
+  } finally {
+    try { unlinkSync(receiptPath); } catch {}
+  }
+});
+
+test("CLI: verify accepts an exact-limit receipt via stdin (-)", () => {
+  const receiptJson = readFileSync(resolve(DIR, "fixtures", "golden.json"), "utf-8");
+  const paddingNeeded = MAX_RECEIPT_INPUT_BYTES - Buffer.byteLength(receiptJson, "utf-8");
+  const exactLimitJson = receiptJson + " ".repeat(paddingNeeded);
+  assert.equal(Buffer.byteLength(exactLimitJson, "utf-8"), MAX_RECEIPT_INPUT_BYTES);
+
+  const stdout = execSync(`node --import tsx ${resolve(DIR, "index.ts")} verify -`, {
+    input: exactLimitJson,
+    encoding: "utf8",
+  });
+  assert.match(stdout, /Verification: PASS/);
+});
+
+test("CLI: verify rejects an over-limit receipt via stdin (-) without echoing contents", () => {
+  const sentinel = "STDIN_OVER_LIMIT_SENTINEL_PAYLOAD";
+  const overLimitPayload = JSON.stringify({ sentinel }) + " ".repeat(MAX_RECEIPT_INPUT_BYTES);
+  assert.ok(Buffer.byteLength(overLimitPayload, "utf-8") > MAX_RECEIPT_INPUT_BYTES);
+
+  assert.throws(() => {
+    execSync(`node --import tsx ${resolve(DIR, "index.ts")} verify -`, {
+      input: overLimitPayload,
+      stdio: "pipe",
+    });
+  }, (err: any) => {
+    assert.equal(err.status, 1);
+    const stdout = err.stdout.toString();
+    const stderr = err.stderr.toString();
+    assert.ok(!stdout.includes(sentinel), "stdout must not echo rejected stdin contents");
+    assert.ok(!stderr.includes(sentinel), "stderr must not echo rejected stdin contents");
+    assert.match(stderr, /exceeds maximum size/);
+    return true;
+  });
 });

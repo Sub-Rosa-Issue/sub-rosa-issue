@@ -1,3 +1,5 @@
+import { normalizeClientIp } from "./quote-rate-limit.js";
+// Copyright (c) 2026 Sub Rosa contributors
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import {
   DEFAULT_TESTNET_RPC_URL,
@@ -37,6 +39,8 @@ export interface AppraisalServerConfig {
   rpcUrl: string;
   /** HTTP port. */
   port: number;
+  /** Trust `X-Forwarded-For` when identifying clients for rate limiting. Defaults to false. */
+  trustedProxyIps?: string[];
 }
 
 type AppraisalNetwork =
@@ -101,6 +105,15 @@ function parsePort(value: string | undefined): number {
   return port;
 }
 
+function parseTrustedProxyIps(value: string | undefined): string[] {
+  if (!value) return [];
+  const peers = value.split(",").map(normalizeClientIp);
+  if (peers.some((peer) => !peer)) {
+    throw new AppraisalConfigError("TRUSTED_PROXY_IPS", "must contain only comma-separated IP addresses");
+  }
+  return [...new Set(peers)];
+}
+
 function parseRpcUrl(
   value: string | undefined,
   network: AppraisalNetwork,
@@ -115,12 +128,12 @@ function parseRpcUrl(
     return DEFAULT_TESTNET_RPC_URL;
   }
 
+  let url: URL;
   try {
-    const url = new URL(value);
+    url = new URL(value);
     if (url.protocol !== "https:" && url.protocol !== "http:") {
       throw new Error("unsupported protocol");
     }
-    return url.toString().replace(/\/$/, "");
   } catch (cause) {
     throw new AppraisalConfigError(
       "RPC_URL",
@@ -128,6 +141,15 @@ function parseRpcUrl(
       { cause },
     );
   }
+
+  if (url.username || url.password) {
+    throw new AppraisalConfigError(
+      "RPC_URL",
+      "must not contain credentials",
+    );
+  }
+
+  return url.toString().replace(/\/$/, "");
 }
 
 function validateFacilitatorSecret(secret: string): void {
@@ -189,5 +211,6 @@ export function configFromEnv(
     networkPassphrase: expectedPassphrase,
     rpcUrl: parseRpcUrl(optionalEnv(env, "RPC_URL"), network),
     port: parsePort(optionalEnv(env, "PORT")),
+    trustedProxyIps: parseTrustedProxyIps(optionalEnv(env, "TRUSTED_PROXY_IPS")),
   };
 }
