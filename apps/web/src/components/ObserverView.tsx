@@ -9,6 +9,7 @@ import { useRevealPhase } from "../lib/use-reveal-phase";
 import { shortAddr, usdc } from "../lib/format";
 import { useTime } from "../lib/time";
 import { RoundStatusBadge } from "./RoundStatusBadge";
+import { TimingPanel } from "./TimingPanel";
 
 /** Placeholder rendered instead of any pre-reveal bid value. */
 export const SEALED_PLACEHOLDER = "sealed";
@@ -90,6 +91,21 @@ export function ObserverView({
         <div className="card">
           <h3>After reveal</h3>
           <p>Bid values are public. Bidder identities remain auditor-encrypted until opened.</p>
+        </div>
+        <div className="card span-2">
+          <h3>Timing</h3>
+          <TimingPanel
+            deadlines={[
+              // Deadlines arrive as unix seconds; the panel works in ms.
+              ...(live?.round.commitDeadline != null
+                ? [{ id: "commit", timeMs: Number(live.round.commitDeadline) * 1000 }]
+                : []),
+              ...(live?.round.revealDeadline != null
+                ? [{ id: "reveal", timeMs: Number(live.round.revealDeadline) * 1000 }]
+                : []),
+            ]}
+            onRefresh={onRefresh}
+          />
         </div>
       </div>
 
