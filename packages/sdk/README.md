@@ -104,6 +104,33 @@ pnpm mainnet:verify                                                 # settlement
 mainnet RPC, so CI can prove each mismatch field fails and a matching recording
 passes.
 
+### Comparing two rehearsal runs
+
+`--compare` answers "which checks improved or regressed between two saved runs?" It evaluates both fixtures with the *current* readiness rules, matches checks by their stable `id`, and prints a report. It is fully offline: no RPC, no transaction, no signing key.
+
+```bash
+pnpm mainnet:ready -- --compare before.json after.json                       # text report
+pnpm mainnet:ready -- --compare before.json after.json --json                # JSON report
+pnpm mainnet:ready -- --compare before.json after.json --fail-on-regression  # exit 1 if worse
+```
+
+Each check lands in one bucket: **new blockers** (now blocking, was not), **resolutions** (severity went down), **new warnings** (now warning, previously passing), **missing evidence** (a check that ran before is absent, or a deployment field can no longer be read). Checks that exist only in the later run and pass are listed as informational. The later run is a **regression** when it has any new blocker, new warning or missing evidence. Output is sorted by check id, so reordering a fixture changes nothing and the report is identical on every machine.
+
+Exit codes: `0` normally, `1` with `--fail-on-regression` when the later run is a regression, `2` when an input cannot be used (for example a fixture missing `tokenContract`, or `--compare` without two paths). Without `--compare`, `mainnet:ready` behaves exactly as before.
+
+Try it with the recorded fixtures in `packages/sdk/fixtures/readiness-compare/`:
+
+```text
+$ pnpm mainnet:ready -- --compare packages/sdk/fixtures/readiness-compare/baseline.json packages/sdk/fixtures/readiness-compare/regressed.json
+New blockers (2)
+  - settled-round [pass -> block]: status Committed != Settled
+  - wasm-hash [pass -> block]: Artifact wasm hash disagrees with the committed manifest: manifest 3539…30c7, deployment 0000…0000
+Resolutions (0)
+Missing evidence (0)
+Unchanged checks: 8
+Result: REGRESSION
+```
+
 ## Keeper status client
 
 `KeeperStatusClient` caps status response bodies at `MAX_STATUS_RESPONSE_BYTES`
