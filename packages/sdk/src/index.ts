@@ -16,6 +16,17 @@ export {
   type TransactionSubmitter,
 } from "./submitter.js";
 export {
+  TransactionProgressObserver,
+  createTransactionProgressObserver,
+  observeTransactionProgress,
+  type PublicTransactionReference,
+  type TransactionPublicPhase,
+  type TransactionStatusSnapshot,
+  type TransactionProgressObserverOptions,
+  type TransactionStatusTransport,
+  type TransactionProgressOutcome,
+} from "./observer.js";
+export {
   SubRosaClientConfigError,
   SubRosaMissingReturnValueError,
   SubRosaSubmitError,
