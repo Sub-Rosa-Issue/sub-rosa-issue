@@ -81,6 +81,17 @@ export {
   type WatchCheckpoint,
 } from "./checkpoint.js";
 export {
+  buildQueueBacklogSummary,
+  KeeperQueue,
+  QUEUE_RETRY_BUCKETS,
+  type BuildQueueBacklogSummaryArgs,
+  type KeeperQueueOptions,
+  type QueueBacklogCounts,
+  type QueueBacklogSummary,
+  type QueueRetryBucket,
+  type QueueRetryBuckets,
+} from "./queue.js";
+export {
   createStatusServer,
   createStatusHandler,
   withGracefulShutdown,
