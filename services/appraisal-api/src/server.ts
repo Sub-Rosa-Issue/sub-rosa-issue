@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Sub Rosa contributors
+import { createLogger } from "@sub-rosa/logging";
+const diagnostics = createLogger("appraisal-api.server");
+import { normalizeError, publicErrorMessage } from "@sub-rosa/logging/errors";
 // x402-gated appraisal API.
 //
 // `POST /appraise` is payment-protected. An agent that calls it without payment
@@ -33,18 +37,83 @@ import {
 import { ExactStellarScheme as FacilitatorStellarScheme } from "@x402/stellar/exact/facilitator";
 import { ExactStellarScheme as ServerStellarScheme } from "@x402/stellar/exact/server";
 
-import { appraise, AppraisalInputError, parseAppraisalRequest } from "./appraisal.js";
+import { appraise, AppraisalInputError, buildAppraisalQuote, MAX_APPRAISAL_BODY_BYTES, parseAppraisalRequest } from "./appraisal.js";
+import { takeAppraisalRequestBody } from "./body-limit.js";
 import type { AppraisalServerConfig } from "./config.js";
+import {
+  APPRAISAL_MEDIA_TYPE,
+  appraisalUnsupportedMediaTypeBody,
+  isAppraisalJsonContentType,
+} from "./content-type.js";
+import {
+  appraisalQuoteRateKey,
+  createMemoryQuoteRateLimiter,
+  DEVELOPMENT_QUOTE_RATE_LIMIT,
+  type QuoteRateLimitDecision,
+  type QuoteRateLimiter,
+} from "./quote-rate-limit.js";
+import {
+  APPRAISAL_REQUEST_ID_HEADER,
+  readInboundAppraisalRequestId,
+  resolveAppraisalRequestId,
+} from "./request-id.js";
 
 const APPRAISE_ROUTE = "POST /appraise";
 
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c as Buffer));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+/** Non-cacheable security headers applied to appraisal quotes and paid responses. */
+export const APPRAISAL_RESPONSE_SECURITY_HEADERS: Readonly<Record<string, string>> =
+  Object.freeze({
+    "cache-control": "no-store",
+    pragma: "no-cache",
+    expires: "0",
+    "x-content-type-options": "nosniff",
   });
+
+/**
+ * Merge response headers with mandatory non-cacheable security headers.
+ * Case-insensitively prevents upstream headers from re-enabling response caching.
+ */
+export function withNonCacheableHeaders(
+  headers: Record<string, string> = {},
+): Record<string, string> {
+  const normalized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    normalized[key.toLowerCase()] = value;
+  }
+  return {
+    ...normalized,
+    ...APPRAISAL_RESPONSE_SECURITY_HEADERS,
+  };
+}
+
+export interface AppraisalServerOptions {
+  /** Optional custom facilitator client (used by deterministic unit tests). */
+  facilitatorClient?: FacilitatorClient;
+  /** Optional wall-clock override returning Unix seconds. */
+  nowSeconds?: () => number;
+  /**
+   * Quote-creation limiter. Defaults to the bounded in-memory development
+   * adapter. Production should pass a shared-store implementation of
+   * {@link QuoteRateLimiter}.
+   */
+  quoteRateLimiter?: QuoteRateLimiter;
+  /** Client key for the quote limiter. Defaults to the socket address. */
+  quoteRateKey?: (req: http.IncomingMessage) => string;
+  /** Optional request-id generator (defaults to `randomUUID`). */
+  generateRequestId?: () => string;
+  /** Optional logger override (used by deterministic unit tests). */
+  logger?: ReturnType<typeof createLogger>;
+  /** Trust `X-Forwarded-For` when deriving the default quote rate-limit key. */
+  trustedProxyIps?: readonly string[];
+}
+
+/** Format a standards-compliant `Retry-After` delay-seconds header value. */
+export function formatRetryAfterSeconds(
+  retryAfterMs: number,
+  fallbackMs: number = DEVELOPMENT_QUOTE_RATE_LIMIT.windowMs,
+): string {
+  const safeMs = Number.isFinite(retryAfterMs) ? retryAfterMs : fallbackMs;
+  return String(Math.max(1, Math.ceil(safeMs / 1000)));
 }
 
 /** Minimal HTTPAdapter over a Node request + already-read body. */
@@ -69,26 +138,44 @@ function makeAdapter(
   };
 }
 
+function withRequestIdHeaders(
+  requestId: string,
+  headers: Record<string, string> = {},
+): Record<string, string> {
+  return {
+    ...withNonCacheableHeaders(headers),
+    [APPRAISAL_REQUEST_ID_HEADER]: requestId,
+  };
+}
+
 function send(
   res: http.ServerResponse,
   status: number,
   headers: Record<string, string>,
   body: unknown,
+  requestId: string,
 ) {
   const payload =
     typeof body === "string" ? body : JSON.stringify(body ?? {}, null, 2);
-  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.writeHead(status, {
+    "content-type": "application/json",
+    ...withRequestIdHeaders(requestId, headers),
+  });
   res.end(payload);
 }
 
-function writeInstructions(res: http.ServerResponse, i: HTTPResponseInstructions) {
+function writeInstructions(
+  res: http.ServerResponse,
+  i: HTTPResponseInstructions,
+  requestId: string,
+) {
   const body =
     i.isHtml || typeof i.body === "string"
       ? (i.body as string)
       : JSON.stringify(i.body ?? {}, null, 2);
   res.writeHead(i.status, {
     "content-type": i.isHtml ? "text/html" : "application/json",
-    ...i.headers,
+    ...withRequestIdHeaders(requestId, i.headers),
   });
   res.end(body ?? "");
 }
@@ -96,24 +183,29 @@ function writeInstructions(res: http.ServerResponse, i: HTTPResponseInstructions
 /** Build (and initialize) the x402-gated appraisal HTTP server. */
 export async function buildAppraisalServer(
   config: AppraisalServerConfig,
+  options: AppraisalServerOptions = {},
 ): Promise<http.Server> {
   const rpcConfig = config.rpcUrl ? { url: config.rpcUrl } : undefined;
 
-  // In-process facilitator: verifies + settles on-chain (sponsors fees, submits).
-  const facilitatorSigner = createEd25519Signer(config.facilitatorSecret, config.network);
-  const facilitator = new x402Facilitator().register(
-    config.network,
-    new FacilitatorStellarScheme([facilitatorSigner], { rpcConfig }),
-  );
-  // x402Facilitator already exposes verify/settle/getSupported; adapt the
-  // synchronous getSupported() to the async FacilitatorClient contract so we can
-  // wire it straight into the resource server with no HTTP hop.
-  const facilitatorClient: FacilitatorClient = {
-    verify: (payload, requirements) => facilitator.verify(payload, requirements),
-    settle: (payload, requirements) => facilitator.settle(payload, requirements),
-    getSupported: async (): Promise<SupportedResponse> =>
-      facilitator.getSupported() as unknown as SupportedResponse,
-  };
+  const facilitatorClient: FacilitatorClient =
+    options.facilitatorClient ??
+    (() => {
+      // In-process facilitator: verifies + settles on-chain (sponsors fees, submits).
+      const facilitatorSigner = createEd25519Signer(config.facilitatorSecret, config.network);
+      const facilitator = new x402Facilitator().register(
+        config.network,
+        new FacilitatorStellarScheme([facilitatorSigner], { rpcConfig }),
+      );
+      // x402Facilitator already exposes verify/settle/getSupported; adapt the
+      // synchronous getSupported() to the async FacilitatorClient contract so we can
+      // wire it straight into the resource server with no HTTP hop.
+      return {
+        verify: (payload, requirements) => facilitator.verify(payload, requirements),
+        settle: (payload, requirements) => facilitator.settle(payload, requirements),
+        getSupported: async (): Promise<SupportedResponse> =>
+          facilitator.getSupported() as unknown as SupportedResponse,
+      };
+    })();
 
   // Resource server: builds payment requirements and orchestrates verify/settle.
   const serverScheme = new ServerStellarScheme().registerMoneyParser(async (amount) => ({
@@ -142,14 +234,24 @@ export async function buildAppraisalServer(
 
   const httpServer = new x402HTTPResourceServer(resourceServer, routes);
   await httpServer.initialize();
+  const quoteLimiter =
+    options.quoteRateLimiter ?? createMemoryQuoteRateLimiter(DEVELOPMENT_QUOTE_RATE_LIMIT);
+  const trustedProxyIps = options.trustedProxyIps ?? config.trustedProxyIps ?? [];
+  const quoteRateKey =
+    options.quoteRateKey ?? ((req) => appraisalQuoteRateKey(req, { trustedProxyIps }));
+  const log = options.logger ?? diagnostics;
 
   return http.createServer(async (req, res) => {
+    const requestId = resolveAppraisalRequestId(
+      readInboundAppraisalRequestId(req.headers),
+      options.generateRequestId,
+    );
     try {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
       const method = req.method ?? "GET";
 
       if (method === "GET" && url.pathname === "/healthz") {
-        return send(res, 200, {}, { ok: true, service: "sub-rosa-appraisal" });
+        return send(res, 200, {}, { ok: true, service: "sub-rosa-appraisal" }, requestId);
       }
       if (method === "GET" && url.pathname === "/") {
         return send(res, 200, {}, {
@@ -158,17 +260,37 @@ export async function buildAppraisalServer(
           asset: config.asset,
           price: config.price,
           network: config.network,
-        });
+        }, requestId);
       }
 
-      const rawBody = await readBody(req);
+      // Only JSON is accepted. Reject any other media type with a stable 415
+      // before the body is read and before any payment offer is built.
+      if (method === "POST" && url.pathname === "/appraise") {
+        if (!isAppraisalJsonContentType(req.headers["content-type"])) {
+          send(res, 415, { "accept-post": APPRAISAL_MEDIA_TYPE }, appraisalUnsupportedMediaTypeBody());
+          res.on("finish", () => req.destroy());
+          return;
+        }
+      }
+
+      const taken = await takeAppraisalRequestBody(req, MAX_APPRAISAL_BODY_BYTES);
+      if ("status" in taken) {
+        // Fail closed before JSON parsing and before any payment offer.
+        send(res, taken.status, {}, taken.body, requestId);
+        res.on("finish", () => req.destroy());
+        return;
+      }
+      const rawBody = taken.raw;
       let parsedBody: unknown = undefined;
       if (rawBody.length > 0) {
         try {
           parsedBody = JSON.parse(rawBody.toString("utf8"));
         } catch {
-          return send(res, 400, {}, { error: "invalid JSON body" });
+          return send(res, 400, {}, { error: "invalid JSON body" }, requestId);
         }
+      } else if (method === "POST" && url.pathname === "/appraise") {
+        // Empty POST bodies are a stable 400 — never a 402, never a settlement.
+        return send(res, 400, {}, { error: "Invalid appraisal request" }, requestId);
       }
 
       const adapter = makeAdapter(req, url, parsedBody);
@@ -182,21 +304,52 @@ export async function buildAppraisalServer(
       const result = await httpServer.processHTTPRequest(ctx);
 
       if (result.type === "no-payment-required") {
-        return send(res, 404, {}, { error: "not found" });
+        return send(res, 404, {}, { error: "not found" }, requestId);
       }
       if (result.type === "payment-error") {
-        return writeInstructions(res, result.response);
+        return writeInstructions(res, result.response, requestId);
       }
 
       // result.type === "payment-verified": funds are authorized but not yet
       // captured. Produce the resource; only settle on a valid request so a
-      // malformed body never costs the caller.
+      // malformed body never costs the caller. A rate-limited quote is not
+      // built and the authorized payment is not settled.
+      const nowMs = options.nowSeconds
+        ? options.nowSeconds() * 1000
+        : globalThis.Date.now();
+      let quoteDecision: QuoteRateLimitDecision;
+      try {
+        quoteDecision = quoteLimiter.take(quoteRateKey(req), nowMs);
+      } catch {
+        quoteDecision = { allowed: false, retryAfterMs: DEVELOPMENT_QUOTE_RATE_LIMIT.windowMs };
+      }
+      if (!quoteDecision.allowed) {
+        return send(
+          res,
+          429,
+          { "retry-after": formatRetryAfterSeconds(quoteDecision.retryAfterMs) },
+          { error: "appraisal quote rate limit exceeded" },
+          requestId,
+        );
+      }
+
       let body: unknown;
       try {
-        body = { appraisal: appraise(parseAppraisalRequest(parsedBody)) };
+        const nowSeconds = options.nowSeconds
+          ? options.nowSeconds()
+          : Math.floor(globalThis.Date.now() / 1000);
+        body = {
+          appraisal: appraise(parseAppraisalRequest(parsedBody)),
+          quote: buildAppraisalQuote({
+            asset: config.asset,
+            price: config.price,
+            destination: config.payTo,
+            nowSeconds,
+          }),
+        };
       } catch (e) {
         if (e instanceof AppraisalInputError) {
-          return send(res, 400, {}, { error: e.message });
+          return send(res, 400, {}, { error: "Invalid appraisal request" }, requestId);
         }
         throw e;
       }
@@ -206,11 +359,15 @@ export async function buildAppraisalServer(
         result.paymentPayload as PaymentPayload,
         result.paymentRequirements as PaymentRequirements,
         result.declaredExtensions,
-        { request: ctx, responseBody, responseHeaders: {} },
+        {
+          request: ctx,
+          responseBody,
+          responseHeaders: withRequestIdHeaders(requestId),
+        },
       );
 
       if (!settle.success) {
-        return writeInstructions(res, settle.response);
+        return writeInstructions(res, settle.response, requestId);
       }
       return send(
         res,
@@ -224,9 +381,11 @@ export async function buildAppraisalServer(
             payer: settle.payer,
           },
         },
+        requestId,
       );
     } catch (err) {
-      send(res, 500, {}, { error: err instanceof Error ? err.message : String(err) });
+      log.error("request-failed", normalizeError(err), { requestId });
+      send(res, 500, {}, { error: publicErrorMessage(err) }, requestId);
     }
   });
 }

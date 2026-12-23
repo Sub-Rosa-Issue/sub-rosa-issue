@@ -9,22 +9,50 @@ import {
 import { formatCountdown, useDrandCountdown } from "../hooks/useDrandCountdown";
 import { phaseIcon, usdc } from "../lib/format";
 
-function DrandRevealBanner({ revealRound }: { revealRound: number }) {
-  const drand = useDrandCountdown(revealRound);
+// ---------------------------------------------------------------------------
+// Static step definitions — labels and details never change with phase.
+// ---------------------------------------------------------------------------
 
-  return (
-    <div className={`drand-banner ${drand.published ? "published" : "waiting"}`}>
-      <span>Drand reveal round</span>
-      <strong>R = {revealRound.toLocaleString()}</strong>
-      {drand.loading ? (
-        <em>syncing quicknet…</em>
-      ) : drand.published ? (
-        <em>published — bids can open</em>
-      ) : (
-        <em>~{formatCountdown(drand.secondsRemaining)} until R</em>
-      )}
-    </div>
-  );
+interface StepDef {
+  key: LifecycleStep;
+  label: string;
+  detail: string;
+}
+
+const STEPS: StepDef[] = [
+  {
+    key: "commit",
+    label: "Commit",
+    detail: "Bidders lock escrow and submit a sealed (tlock-encrypted) bid.",
+  },
+  {
+    key: "reveal",
+    label: "Reveal",
+    detail:
+      "Drand publishes round R. The keeper submits the BLS signature; the contract verifies on-chain and decrypts all bids simultaneously.",
+  },
+  {
+    key: "settle",
+    label: "Settle",
+    detail:
+      "Contract clears the winner, pays the operator, and refunds all other bidders. Balance returns to zero.",
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function stepStatus(
+  key: LifecycleStep,
+  activeStep: LifecycleStep | null,
+): "done" | "active" | "pending" {
+  if (activeStep === null) return "pending";
+  const activeIndex = STEPS.findIndex((s) => s.key === activeStep);
+  const thisIndex = STEPS.findIndex((s) => s.key === key);
+  if (thisIndex < activeIndex) return "done";
+  if (thisIndex === activeIndex) return "active";
+  return "pending";
 }
 
 export function LifecycleView({ trace }: { trace: DemoTrace }) {
@@ -69,14 +97,8 @@ export function LifecycleView({ trace }: { trace: DemoTrace }) {
   return (
     <section className="panel lifecycle-panel">
       <header className="panel-head cinematic-head">
-        <div>
-          <p className="eyebrow">Cinematic lifecycle</p>
-          <h2>One sealed round, opened for everyone at once.</h2>
-        </div>
-        <p>
-          Contract <code>{trace.meta.contractId.slice(0, 8)}...</code> / round{" "}
-          {trace.meta.roundId} / {trace.meta.clearingRule}
-        </p>
+        <p className="eyebrow">Cinematic lifecycle</p>
+        <h2>One sealed round, opened for everyone at once.</h2>
       </header>
 
       <DrandRevealBanner revealRound={trace.meta.revealRound} />
@@ -122,21 +144,6 @@ export function LifecycleView({ trace }: { trace: DemoTrace }) {
           </li>
         ))}
       </ol>
-
-      <div className="stat-row">
-        <div className="stat">
-          <span className="stat-label">Operator received</span>
-          <span className="stat-value">{usdc(trace.settlement.operatorReceivedUsdc)} USDC</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Refunds</span>
-          <span className="stat-value">{usdc(trace.settlement.refundsUsdc)} USDC</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Contract balance</span>
-          <span className="stat-value accent">{trace.keeper.contractBalanceFinal} USDC</span>
-        </div>
-      </div>
     </section>
   );
 }

@@ -1,6 +1,9 @@
-// Watch-mode keeper — polls the Round contract and drives every in-flight round
-// through open → reveal → clear → settle (or void after grace). Permissionless,
-// idempotent, no relayer.
+import { normalizeError } from "@sub-rosa/logging/errors";
+// Copyright (c) 2026 Sub Rosa contributors
+import { createLogger } from '@sub-rosa/logging';
+const diagnostics = createLogger("services.keeper.src.watch");
+// Watch-mode keeper — standalone entry. For a combined status-API + watch
+// process, use `serve.ts` instead.
 //
 // Env:
 //   ROUND_CONTRACT_ID   deployed Round contract id (C…)
@@ -11,9 +14,11 @@
 //   WATCH_ROUND_IDS     optional explicit list: "1,2,5" or "1-10"
 //   WATCH_FROM          first round id when auto-discovering (default 1)
 //   WATCH_MAX_ROUNDS    max rounds to probe (default 64)
+//   KEEPER_OWNER        optional lease owner id (default: generated per run)
+//   KEEPER_LEASE_MS     round lease duration (default 120000)
 
 import { Keypair } from "@stellar/stellar-sdk";
-import { SubRosaClient } from "@sub-rosa/sdk";
+import { assertNoUrlCredentials, SubRosaClient } from "@sub-rosa/sdk";
 import { quicknet } from "@sub-rosa/tlock";
 import {
   DEFAULT_CHECKPOINT_PATH,
@@ -22,12 +27,11 @@ import {
   type KeeperCheckpoint,
 } from "./checkpoint.js";
 
-import {
-  discoverRoundIds,
-  parseRoundIdSpec,
-  watchRound,
-  type WatchTickResult,
-} from "./keeper.js";
+import { KeeperCheckpointStore } from "./checkpoint.js";
+import { createSettlementGuard } from "./settlement-guard.js";
+import { KeeperStore } from "./store.js";
+import { KeeperQueue } from "./queue.js";
+import { runWatchLoop } from "./watch-loop.js";
 
 function reqEnv(name: string): string {
   const v = process.env[name];
@@ -70,6 +74,7 @@ async function main() {
     process.env.KEEPER_CHECKPOINT_PATH ?? DEFAULT_CHECKPOINT_PATH;
   const contractId = process.env.ROUND_CONTRACT_ID?.trim();
   const rpcUrl = process.env.RPC_URL ?? "https://soroban-testnet.stellar.org";
+  assertNoUrlCredentials(rpcUrl, "RPC_URL");
   const networkPassphrase =
     process.env.NETWORK_PASSPHRASE ?? "Test SDF Network ; September 2015";
 
@@ -111,20 +116,12 @@ async function main() {
     contractId,
     secretKey: keeperSecret,
   });
-
-  const reader = new SubRosaClient({
-    rpcUrl,
-    networkPassphrase,
-    contractId,
-    publicKey: Keypair.fromSecret(keeperSecret).publicKey(),
-  });
-
   const drand = quicknet();
-  const log = (m: string) => console.log(`· ${m}`);
+  const log = (m: string) => diagnostics.info("progress", `· ${m}`);
 
   let stopping = false;
   process.on("SIGINT", () => {
-    console.log("\nwatch: SIGINT — finishing current tick then exit");
+    diagnostics.info("watch-sigint-finishing-current-tick-then-exit", "\nwatch: SIGINT — finishing current tick then exit");
     stopping = true;
   });
   process.on("SIGTERM", () => {
@@ -179,10 +176,10 @@ async function main() {
     if (!stopping && wait > 0) await sleep(wait);
   }
 
-  console.log("watch: stopped");
+  diagnostics.info("watch-stopped", "watch: stopped");
 }
 
 main().catch((err) => {
-  console.error("watch keeper failed:", err);
+  diagnostics.error("watch-keeper-failed", "watch keeper failed:", { "err_0": normalizeError(err) });
   process.exit(1);
 });
