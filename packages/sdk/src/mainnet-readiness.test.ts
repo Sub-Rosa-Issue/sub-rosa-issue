@@ -25,7 +25,7 @@ import {
   assertReadinessForExecute,
   compareDeployment,
   defaultMainnetReadinessInput,
-  formatReadinessExplanation,
+  fixtureDeployment,
   hasBlockingFailures,
   parseMainnetReadinessFixture,
   runMainnetReadiness,
@@ -72,9 +72,9 @@ const settledRound = {
 
 const settledBidState: BidState = {
   commitment: Buffer.alloc(32),
-  escrow: MAINNET_ARTIFACTS.escrowStroops,
-  revealed_value: MAINNET_ARTIFACTS.bidStroops,
+  escrow: MAINNET_MANIFEST.escrowStroops,
   revealed_nonce: Buffer.alloc(32),
+  revealed_value: MAINNET_MANIFEST.bidStroops,
   settled: true,
   valid: true,
 };
@@ -655,76 +655,61 @@ describe("runMainnetReadiness — live comparison", () => {
   });
 });
 
-    assert.equal(hasBlockingFailures(report.checks), false);
-    assert.ok(report.passCount >= 5);
-    assert.ok(
-      report.requirements.some(
-        (requirement) =>
-          requirement.id === "settled-round" && requirement.status === "present",
-      ),
-    );
+describe("readiness output", () => {
+  it("names the mismatched fields in the formatted report", async () => {
+    const report = await fixtureRun({
+      ...committedFixture(),
+      wasmHash: "deadbeef".repeat(8),
+      tokenContract: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    });
+    const { formatReadinessReport } = await import("./mainnet-readiness.js");
+    const text = formatReadinessReport(report);
+    assert.match(text, /Mismatched deployment fields: wasmHash, tokenContract/);
+    assert.match(text, /Manifest: fixture/);
   });
 
-  it("reports evidence blocked by unavailable RPC without probing dependent checks", async () => {
-    let fetchedHash = false;
-    const report = await runMainnetReadiness(
-      defaultMainnetReadinessInput(),
-      {
-        rpc: {
-          ...mockRpc(),
-          getHealth: async () => {
-            throw new Error("offline");
-          },
-        } as MainnetReadinessDeps["rpc"],
-        fetchWasmHash: async () => {
-          fetchedHash = true;
-          return MAINNET_ARTIFACTS.wasmHash;
-        },
-      },
-    );
+  it("keeps a passphrase out of the report even if one is misconfigured", async () => {
+    const secret = `S${"B".repeat(55)}`;
+    const report = await fixtureRun({
+      ...committedFixture(),
+      networkPassphrase: secret,
+    });
+    const { formatReadinessReport } = await import("./mainnet-readiness.js");
+    const text = formatReadinessReport(report);
+    assert.equal(text.includes(secret), false);
+    assert.match(text, /Network passphrase: .*disagrees with the committed manifest/);
+  });
+});
 
-    assert.equal(fetchedHash, false);
-    assert.equal(
-      report.requirements.find((requirement) => requirement.id === "wasm-hash")?.status,
-      "blocked",
-    );
-    assert.deepEqual(
-      report.requirements.find((requirement) => requirement.id === "settled-round")?.blockedBy,
-      ["rpc-reachable"],
-    );
+describe("no secret key is required", () => {
+  it("completes a fixture run with no secrets in the environment", async () => {
+    const before = { ...process.env };
+    for (const key of Object.keys(process.env)) {
+      if (/SECRET|SEED|MNEMONIC/i.test(key)) delete process.env[key];
+    }
+    try {
+      const report = await fixtureRun(committedFixture());
+      assert.equal(report.blockCount, 0);
+    } finally {
+      for (const key of Object.keys(process.env)) delete process.env[key];
+      Object.assign(process.env, before);
+    }
   });
 
-  it("reports an omitted reader as absent evidence", async () => {
-    const report = await runMainnetReadiness(
-      defaultMainnetReadinessInput(),
-      {
-        rpc: mockRpc(),
-        fetchWasmHash: async () => MAINNET_ARTIFACTS.wasmHash,
-      },
-    );
-    assert.equal(
-      report.requirements.find((requirement) => requirement.id === "settled-round")?.status,
-      "absent",
-    );
-  });
-
-  it("marks invalid supplied evidence and keeps explanation free of config values", async () => {
-    const secretRpcUrl = "https://private-rpc.example.test/secret-token";
-    const report = await runMainnetReadiness(
-      defaultMainnetReadinessInput({
-        live: false,
-        rpcUrl: secretRpcUrl,
-        networkPassphrase: "private-network-passphrase",
-      }),
-    );
-    const explanation = formatReadinessExplanation(report);
-
-    assert.equal(
-      report.requirements.find((requirement) => requirement.id === "network-passphrase")?.status,
-      "invalid",
-    );
-    assert.equal(explanation.includes(secretRpcUrl), false);
-    assert.equal(explanation.includes("private-network-passphrase"), false);
+  it("keeps secret handling out of the readiness code and scripts", () => {
+    const sources = [
+      "src/mainnet-readiness.ts",
+      "src/mainnet-manifest.ts",
+      "src/mainnet-artifacts.ts",
+      "scripts/mainnet-ready.ts",
+      "scripts/mainnet-verify.ts",
+    ];
+    for (const file of sources) {
+      const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      assert.equal(/fromSecret\(/.test(text), false, `${file} must not derive keys`);
+      assert.equal(/\bsecretKey\b/.test(text), false, `${file} must not configure a signer`);
+      assert.equal(/_SECRET\b/.test(text), false, `${file} must not read *_SECRET env vars`);
+    }
   });
 });
 

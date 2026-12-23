@@ -24,7 +24,6 @@ import {
 } from "../src/mainnet-manifest.js";
 import {
   defaultMainnetReadinessInput,
-  formatReadinessExplanation,
   formatReadinessReport,
   runMainnetReadiness,
 } from "../src/mainnet-readiness.js";
@@ -49,7 +48,10 @@ async function main() {
     process.argv.includes("--dry-run") || process.env.MAINNET_DRY_RUN === "1";
   const withBalances = process.argv.includes("--with-balances");
   const strict = process.argv.includes("--strict");
-  const explain = process.argv.includes("--explain");
+  // `--fixture` may be bare: replay the committed recording.
+  // `--fixture` may be bare, in which case the committed recording is replayed.
+  const replayFixture = hasFlag("--fixture");
+  const fixturePath = replayFixture ? argValue("--fixture") : undefined;
 
   // The committed manifest is the source of truth. Env vars may point the run
   // somewhere else, but then the config checks below fail — deliberately.
@@ -78,15 +80,14 @@ async function main() {
     manifest,
   );
 
-  const report = await runMainnetReadiness(input, { reader });
-  console.log(
-    explain
-      ? formatReadinessExplanation(report)
-      : formatReadinessReport(report),
-  );
-
-  if (strict && hasBlockingFailures(report.checks)) {
-    throw new Error("readiness checks failed in strict mode");
+  const fixture = replayFixture
+    ? loadMainnetReadinessFixture(fixturePath).fixture
+    : undefined;
+  if (fixture) {
+    diagnostics.info("fixture-mode", "Replaying a recorded deployment", {
+      rpc: "none",
+      secrets: "none",
+    });
   }
 
   const reader =

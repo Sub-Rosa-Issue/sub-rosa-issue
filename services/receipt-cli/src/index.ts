@@ -6,22 +6,25 @@ const diagnostics = createLogger("services.receipt-cli.src.index");
 // receipt-cli — export a round receipt from RPC or verify a local file.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { SubRosaClient, parseReceipt, serializeReceipt, verifyReceipt } from "@sub-rosa/sdk";
-import {
-  buildReceiptIndex,
-  loadReceiptIndex,
-  lookupReceiptIndex,
-  writeReceiptIndex,
-} from "./receipt-index.js";
+import { createHash } from "node:crypto";
+import { SubRosaClient, parseReceipt, serializeReceipt, verifyReceipt, redactReceipt } from "@sub-rosa/sdk";
+import { MAX_RECEIPT_INPUT_BYTES, ReceiptInputTooLargeError, readCappedReceiptInput } from "./input-limit.js";
+import { buildJsonOutput } from "./json-output.js";
 
 function usage(): never {
   diagnostics.error("usage-receipt-cli-export-roundid-fetch-receipt-from-rpc", `
 Usage:
   receipt-cli export <roundId>             Fetch receipt from RPC (uses env config)
-  receipt-cli verify <receipt.json>        Verify a local receipt file
-  receipt-cli index <directory>            Build a bounded public receipt index
-  receipt-cli lookup <index.json> <networkFingerprint> <contractId> <roundId>
-                                            Exact lookup with stale-file diagnostics
+  receipt-cli verify <receipt.json|-> [--json] [--verify-artifact-checksum <artifact-file>]
+  receipt-cli redact <receipt.json|-> [out]  Redact sensitive fields for public demo
+
+Options for "verify":
+  --json                                  Print machine-readable verification output
+  --verify-artifact-checksum <artifact-file>
+                                          Verify the checksum of the required artifact file
+
+Limits:
+  Receipt input from files or stdin (-) is capped at ${MAX_RECEIPT_INPUT_BYTES} bytes (1 MiB).
 
 Environment for "export":
   RPC_URL                  Soroban RPC endpoint (default: https://soroban-testnet.stellar.org)
@@ -162,38 +165,31 @@ async function cmdVerify(path: string, jsonMode: boolean, artifactPath?: string)
   process.exit(result.valid ? 0 : 1);
 }
 
-function cmdIndex(directory: string) {
-  const { index, diagnostics } = buildReceiptIndex(directory);
-  const path = writeReceiptIndex(directory, index);
-  console.log(`Indexed ${index.entries.length} network/contract/round group(s) to ${path}`);
-  for (const diagnostic of diagnostics) {
-    console.error(`Skipped ${diagnostic.path}: ${diagnostic.message}`);
+async function cmdRedact(inputPath: string, outputPath?: string) {
+  let json: string;
+  try {
+    json = await readCappedReceiptInput(inputPath);
+  } catch (e) {
+    const message = e instanceof ReceiptInputTooLargeError
+      ? e.message
+      : `Cannot read ${inputPath}: ${normalizeError(e).message}`;
+    diagnostics.error("cannot-read-2", message);
+    process.exit(1);
   }
-  if (diagnostics.length > 0) process.exitCode = 1;
-}
 
-function cmdLookup(
-  indexPath: string,
-  networkFingerprint: string,
-  contractId: string,
-  roundId: string,
-) {
-  const index = loadReceiptIndex(indexPath);
-  const result = lookupReceiptIndex(
-    indexPath,
-    index,
-    networkFingerprint,
-    contractId,
-    roundId,
-  );
-  for (const file of result.files) console.log(file.path);
-  for (const diagnostic of result.stale) {
-    console.error(`${diagnostic.message}: ${diagnostic.path}`);
+  let receipt;
+  try {
+    receipt = parseReceipt(json);
+  } catch (e) {
+    diagnostics.error("invalid-json-2", `Invalid JSON: ${normalizeError(e).message}`);
+    process.exit(1);
   }
-  if (result.files.length === 0 && result.stale.length === 0) {
-    console.log("No exact receipt match.");
-  }
-  if (result.stale.length > 0) process.exitCode = 2;
+
+  const redacted = redactReceipt(receipt);
+  const out = serializeReceipt(redacted);
+  const outPath = outputPath ?? (inputPath === "-" ? "receipt.redacted.json" : inputPath.replace(/\.json$/, ".redacted.json"));
+  writeFileSync(outPath, out, "utf-8");
+  diagnostics.info("wrote-redacted-receipt-to", `Wrote redacted receipt to ${outPath}`);
 }
 
 async function main() {
@@ -231,14 +227,6 @@ async function main() {
       const arg = process.argv[3];
       if (!arg) usage();
       await cmdRedact(arg, process.argv[4]);
-      break;
-    case "index":
-      cmdIndex(arg);
-      break;
-    case "lookup": {
-      const [networkFingerprint, contractId, roundId] = process.argv.slice(4);
-      if (!networkFingerprint || !contractId || !roundId) usage();
-      cmdLookup(arg, networkFingerprint, contractId, roundId);
       break;
     }
     default:

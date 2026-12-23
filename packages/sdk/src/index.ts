@@ -140,7 +140,6 @@ export {
   fixtureDeployment,
   fixtureReader,
   formatReadinessReport,
-  formatReadinessExplanation,
   hasBlockingFailures,
   nativeXlmSacId,
   parseMainnetReadinessFixture,
@@ -158,10 +157,8 @@ export {
   type MainnetReadinessInput,
   type MainnetReadinessReport,
   type ReadinessCheck,
-  type ReadinessRequirement,
+  type ReadinessReader,
   type ReadinessStatus,
-  type EvidenceStatus,
-  READINESS_REQUIREMENTS,
 } from "./mainnet-readiness.js";
 
 export {
