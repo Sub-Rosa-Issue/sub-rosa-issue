@@ -11,6 +11,7 @@ import { SubRosaClient } from "../src/client.js";
 import { MAINNET_ARTIFACTS, MAINNET_CONFIRM_PHRASE } from "../src/mainnet-artifacts.js";
 import {
   defaultMainnetReadinessInput,
+  formatReadinessExplanation,
   formatReadinessReport,
   hasBlockingFailures,
   runMainnetReadiness,
@@ -24,6 +25,7 @@ async function main() {
     process.argv.includes("--dry-run") || process.env.MAINNET_DRY_RUN === "1";
   const withBalances = process.argv.includes("--with-balances");
   const strict = process.argv.includes("--strict");
+  const explain = process.argv.includes("--explain");
 
   const rpcUrl = process.env.RPC_URL ?? MAINNET_ARTIFACTS.rpcUrl;
   const networkPassphrase =
@@ -63,7 +65,11 @@ async function main() {
       });
 
   const report = await runMainnetReadiness(input, { reader });
-  console.log(formatReadinessReport(report));
+  console.log(
+    explain
+      ? formatReadinessExplanation(report)
+      : formatReadinessReport(report),
+  );
 
   if (strict && hasBlockingFailures(report.checks)) {
     throw new Error("readiness checks failed in strict mode");

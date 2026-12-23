@@ -37,6 +37,7 @@ export {
   defaultMainnetReadinessInput,
   fetchContractWasmHash,
   formatReadinessReport,
+  formatReadinessExplanation,
   hasBlockingFailures,
   nativeXlmSacId,
   runMainnetReadiness,
@@ -45,7 +46,10 @@ export {
   type MainnetReadinessInput,
   type MainnetReadinessReport,
   type ReadinessCheck,
+  type ReadinessRequirement,
   type ReadinessStatus,
+  type EvidenceStatus,
+  READINESS_REQUIREMENTS,
 } from "./mainnet-readiness.js";
 
 export {

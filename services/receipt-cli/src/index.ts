@@ -3,12 +3,21 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { SubRosaClient, parseReceipt, serializeReceipt, verifyReceipt } from "@sub-rosa/sdk";
+import {
+  buildReceiptIndex,
+  loadReceiptIndex,
+  lookupReceiptIndex,
+  writeReceiptIndex,
+} from "./receipt-index.js";
 
 function usage(): never {
   console.error(`
 Usage:
   receipt-cli export <roundId>             Fetch receipt from RPC (uses env config)
   receipt-cli verify <receipt.json>        Verify a local receipt file
+  receipt-cli index <directory>            Build a bounded public receipt index
+  receipt-cli lookup <index.json> <networkFingerprint> <contractId> <roundId>
+                                            Exact lookup with stale-file diagnostics
 
 Environment for "export":
   RPC_URL                  Soroban RPC endpoint (default: https://soroban-testnet.stellar.org)
@@ -68,6 +77,40 @@ async function cmdVerify(path: string) {
   process.exit(result.valid ? 0 : 1);
 }
 
+function cmdIndex(directory: string) {
+  const { index, diagnostics } = buildReceiptIndex(directory);
+  const path = writeReceiptIndex(directory, index);
+  console.log(`Indexed ${index.entries.length} network/contract/round group(s) to ${path}`);
+  for (const diagnostic of diagnostics) {
+    console.error(`Skipped ${diagnostic.path}: ${diagnostic.message}`);
+  }
+  if (diagnostics.length > 0) process.exitCode = 1;
+}
+
+function cmdLookup(
+  indexPath: string,
+  networkFingerprint: string,
+  contractId: string,
+  roundId: string,
+) {
+  const index = loadReceiptIndex(indexPath);
+  const result = lookupReceiptIndex(
+    indexPath,
+    index,
+    networkFingerprint,
+    contractId,
+    roundId,
+  );
+  for (const file of result.files) console.log(file.path);
+  for (const diagnostic of result.stale) {
+    console.error(`${diagnostic.message}: ${diagnostic.path}`);
+  }
+  if (result.files.length === 0 && result.stale.length === 0) {
+    console.log("No exact receipt match.");
+  }
+  if (result.stale.length > 0) process.exitCode = 2;
+}
+
 async function main() {
   const cmd = process.argv[2];
   const arg = process.argv[3];
@@ -80,6 +123,15 @@ async function main() {
     case "verify":
       await cmdVerify(arg);
       break;
+    case "index":
+      cmdIndex(arg);
+      break;
+    case "lookup": {
+      const [networkFingerprint, contractId, roundId] = process.argv.slice(4);
+      if (!networkFingerprint || !contractId || !roundId) usage();
+      cmdLookup(arg, networkFingerprint, contractId, roundId);
+      break;
+    }
     default:
       usage();
   }

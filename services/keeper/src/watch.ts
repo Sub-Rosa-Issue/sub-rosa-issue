@@ -15,6 +15,12 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import { SubRosaClient } from "@sub-rosa/sdk";
 import { quicknet } from "@sub-rosa/tlock";
+import {
+  DEFAULT_CHECKPOINT_PATH,
+  formatCheckpointDiagnostics,
+  loadKeeperCheckpoint,
+  type KeeperCheckpoint,
+} from "./checkpoint.js";
 
 import {
   discoverRoundIds,
@@ -44,24 +50,59 @@ function summarizeTick(t: WatchTickResult): string {
   return parts.join(", ");
 }
 
-async function resolveRoundIds(reader: SubRosaClient): Promise<bigint[]> {
+async function resolveRoundIds(
+  reader: SubRosaClient,
+  checkpoint?: KeeperCheckpoint,
+): Promise<bigint[]> {
   const spec = process.env.WATCH_ROUND_IDS?.trim();
   if (spec) return parseRoundIdSpec(spec);
   const single = process.env.ROUND_ID?.trim();
   if (single) return [BigInt(single)];
   return discoverRoundIds(reader, {
-    from: BigInt(process.env.WATCH_FROM ?? "1"),
+    from: BigInt(process.env.WATCH_FROM ?? checkpoint?.nextRoundId ?? "1"),
     maxProbe: Number(process.env.WATCH_MAX_ROUNDS ?? "64"),
   });
 }
 
 async function main() {
   const pollMs = Number(process.env.WATCH_POLL_MS ?? "15000");
-  const contractId = reqEnv("ROUND_CONTRACT_ID");
-
+  const checkpointPath =
+    process.env.KEEPER_CHECKPOINT_PATH ?? DEFAULT_CHECKPOINT_PATH;
+  const contractId = process.env.ROUND_CONTRACT_ID?.trim();
   const rpcUrl = process.env.RPC_URL ?? "https://soroban-testnet.stellar.org";
   const networkPassphrase =
     process.env.NETWORK_PASSPHRASE ?? "Test SDF Network ; September 2015";
+
+  const checkpointResult = loadKeeperCheckpoint(checkpointPath, {
+    ...(contractId ? { contractId } : {}),
+    networkPassphrase,
+  });
+  if (process.argv.includes("--preflight")) {
+    if (checkpointResult.kind === "missing") {
+      console.log(`No checkpoint found at ${checkpointPath}; watch can start cleanly.`);
+      return;
+    }
+    if (checkpointResult.kind === "invalid") {
+      console.error(`Checkpoint is invalid at ${checkpointPath}:\n${formatCheckpointDiagnostics(checkpointResult.diagnostics)}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (!contractId) {
+      console.error("Checkpoint schema is valid, but ROUND_CONTRACT_ID is required to verify contract compatibility.");
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Checkpoint valid: next round ${checkpointResult.checkpoint.nextRoundId}.`);
+    return;
+  }
+  if (checkpointResult.kind === "invalid") {
+    throw new Error(
+      `checkpoint validation failed; file was left unchanged. Run 'pnpm --filter @sub-rosa/keeper watch -- --preflight' and correct the listed fields before starting:\n${formatCheckpointDiagnostics(checkpointResult.diagnostics)}`,
+    );
+  }
+  const checkpoint =
+    checkpointResult.kind === "valid" ? checkpointResult.checkpoint : undefined;
+  if (!contractId) throw new Error("missing required env var ROUND_CONTRACT_ID");
   const keeperSecret = reqEnv("KEEPER_SECRET");
 
   const sdk = new SubRosaClient({
@@ -99,7 +140,7 @@ async function main() {
     const started = Date.now();
     let roundIds: bigint[];
     try {
-      roundIds = await resolveRoundIds(reader);
+      roundIds = await resolveRoundIds(reader, checkpoint);
     } catch (e) {
       console.error("watch: failed to list rounds:", e);
       await sleep(pollMs);

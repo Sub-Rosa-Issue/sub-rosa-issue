@@ -8,6 +8,7 @@ import {
   assertMicroAmounts,
   assertReadinessForExecute,
   defaultMainnetReadinessInput,
+  formatReadinessExplanation,
   hasBlockingFailures,
   runMainnetReadiness,
   verifySettledRoundProof,
@@ -50,6 +51,7 @@ const settledBidState: BidState = {
   commitment: Buffer.alloc(32),
   escrow: MAINNET_ARTIFACTS.escrowStroops,
   revealed_value: MAINNET_ARTIFACTS.bidStroops,
+  revealed_nonce: Buffer.alloc(32),
   settled: true,
   valid: true,
 };
@@ -175,6 +177,74 @@ describe("runMainnetReadiness", () => {
 
     assert.equal(hasBlockingFailures(report.checks), false);
     assert.ok(report.passCount >= 5);
+    assert.ok(
+      report.requirements.some(
+        (requirement) =>
+          requirement.id === "settled-round" && requirement.status === "present",
+      ),
+    );
+  });
+
+  it("reports evidence blocked by unavailable RPC without probing dependent checks", async () => {
+    let fetchedHash = false;
+    const report = await runMainnetReadiness(
+      defaultMainnetReadinessInput(),
+      {
+        rpc: {
+          ...mockRpc(),
+          getHealth: async () => {
+            throw new Error("offline");
+          },
+        } as MainnetReadinessDeps["rpc"],
+        fetchWasmHash: async () => {
+          fetchedHash = true;
+          return MAINNET_ARTIFACTS.wasmHash;
+        },
+      },
+    );
+
+    assert.equal(fetchedHash, false);
+    assert.equal(
+      report.requirements.find((requirement) => requirement.id === "wasm-hash")?.status,
+      "blocked",
+    );
+    assert.deepEqual(
+      report.requirements.find((requirement) => requirement.id === "settled-round")?.blockedBy,
+      ["rpc-reachable"],
+    );
+  });
+
+  it("reports an omitted reader as absent evidence", async () => {
+    const report = await runMainnetReadiness(
+      defaultMainnetReadinessInput(),
+      {
+        rpc: mockRpc(),
+        fetchWasmHash: async () => MAINNET_ARTIFACTS.wasmHash,
+      },
+    );
+    assert.equal(
+      report.requirements.find((requirement) => requirement.id === "settled-round")?.status,
+      "absent",
+    );
+  });
+
+  it("marks invalid supplied evidence and keeps explanation free of config values", async () => {
+    const secretRpcUrl = "https://private-rpc.example.test/secret-token";
+    const report = await runMainnetReadiness(
+      defaultMainnetReadinessInput({
+        live: false,
+        rpcUrl: secretRpcUrl,
+        networkPassphrase: "private-network-passphrase",
+      }),
+    );
+    const explanation = formatReadinessExplanation(report);
+
+    assert.equal(
+      report.requirements.find((requirement) => requirement.id === "network-passphrase")?.status,
+      "invalid",
+    );
+    assert.equal(explanation.includes(secretRpcUrl), false);
+    assert.equal(explanation.includes("private-network-passphrase"), false);
   });
 
   it("blocks when contract escrow balance is non-zero", async () => {

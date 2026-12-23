@@ -24,7 +24,34 @@ export interface ReadinessCheck {
   label: string;
   status: ReadinessStatus;
   message: string;
+  evidenceStatus?: EvidenceStatus;
+  blockedBy?: string[];
 }
+
+export type EvidenceStatus = "present" | "absent" | "invalid" | "blocked" | "not_checked";
+
+export interface ReadinessRequirement {
+  id: string;
+  description: string;
+  dependsOn: string[];
+  status: EvidenceStatus;
+  blockedBy?: string[];
+}
+
+export const READINESS_REQUIREMENTS: ReadonlyArray<
+  Pick<ReadinessRequirement, "id" | "description" | "dependsOn">
+> = [
+  { id: "network-passphrase", description: "Expected Stellar network", dependsOn: [] },
+  { id: "rpc-url", description: "Reachable Soroban RPC endpoint", dependsOn: [] },
+  { id: "rpc-reachable", description: "Live Soroban RPC health check", dependsOn: ["rpc-url"] },
+  { id: "contract-id", description: "Round contract identifier", dependsOn: [] },
+  { id: "wasm-hash", description: "On-chain contract WASM hash", dependsOn: ["rpc-reachable", "contract-id"] },
+  { id: "settled-round", description: "Settled round proof", dependsOn: ["rpc-reachable", "contract-id"] },
+  { id: "contract-balance", description: "Contract escrow balance", dependsOn: ["rpc-reachable"] },
+  { id: "operator-balance", description: "Operator account balance", dependsOn: ["rpc-reachable"] },
+  { id: "keeper-balance", description: "Keeper account balance", dependsOn: ["rpc-reachable"] },
+  { id: "bidder-balance", description: "Bidder account balance", dependsOn: ["rpc-reachable"] },
+];
 
 export interface MainnetReadinessInput {
   rpcUrl: string;
@@ -62,6 +89,7 @@ export interface MainnetReadinessDeps {
 export interface MainnetReadinessReport {
   mode: "dry-run" | "live";
   checks: ReadinessCheck[];
+  requirements: ReadinessRequirement[];
   passCount: number;
   warnCount: number;
   blockCount: number;
@@ -72,7 +100,53 @@ const check = (
   label: string,
   status: ReadinessStatus,
   message: string,
-): ReadinessCheck => ({ id, label, status, message });
+  extra: Pick<ReadinessCheck, "evidenceStatus" | "blockedBy"> = {},
+): ReadinessCheck => ({ id, label, status, message, ...extra });
+
+function requirementsForChecks(checks: ReadinessCheck[]): ReadinessRequirement[] {
+  const byId = new Map(checks.map((item) => [item.id, item]));
+  const resolved = new Map<string, ReadinessRequirement>();
+  const requirements: ReadinessRequirement[] = [];
+  for (const definition of READINESS_REQUIREMENTS) {
+    const item = byId.get(definition.id);
+    if (!item) continue;
+    const blockedBy = item.blockedBy ? [...item.blockedBy] : [];
+    for (const dependency of definition.dependsOn) {
+      const prerequisite = resolved.get(dependency);
+      if (
+        prerequisite &&
+        ["absent", "invalid", "blocked"].includes(prerequisite.status) &&
+        !blockedBy.includes(dependency)
+      ) {
+        blockedBy.push(dependency);
+      }
+    }
+    let status: EvidenceStatus = blockedBy.length
+      ? "blocked"
+      : item.evidenceStatus ??
+        (item.status === "pass"
+          ? "present"
+          : item.status === "warn"
+            ? "not_checked"
+            : "invalid");
+    if (
+      status === "present" &&
+      definition.dependsOn.some(
+        (dependency) => resolved.get(dependency)?.status === "not_checked",
+      )
+    ) {
+      status = "not_checked";
+    }
+    const requirement: ReadinessRequirement = {
+      ...definition,
+      status,
+      ...(status === "blocked" ? { blockedBy } : {}),
+    };
+    requirements.push(requirement);
+    resolved.set(requirement.id, requirement);
+  }
+  return requirements;
+}
 
 export function nativeXlmSacId(networkPassphrase: string): string {
   return Asset.native().contractId(networkPassphrase);
@@ -127,6 +201,30 @@ export function formatReadinessReport(report: MainnetReadinessReport): string {
     const tag =
       c.status === "pass" ? "PASS" : c.status === "warn" ? "WARN" : "BLOCK";
     lines.push(`[${tag}] ${c.label}: ${c.message}`);
+  }
+  lines.push("");
+  lines.push(
+    `Summary: ${report.passCount} pass, ${report.warnCount} warn, ${report.blockCount} block`,
+  );
+  return lines.join("\n");
+}
+
+export function formatReadinessExplanation(report: MainnetReadinessReport): string {
+  const lines = [
+    "Mainnet readiness evidence (configuration values omitted)",
+    `Mode: ${report.mode}`,
+    "",
+  ];
+  for (const requirement of report.requirements) {
+    const dependencies = requirement.dependsOn.length
+      ? `; requires ${requirement.dependsOn.join(", ")}`
+      : "";
+    const blockers = requirement.blockedBy?.length
+      ? `; blocked by ${requirement.blockedBy.join(", ")}`
+      : "";
+    lines.push(
+      `[${requirement.status.toUpperCase()}] ${requirement.id}: ${requirement.description}${dependencies}${blockers}`,
+    );
   }
   lines.push("");
   lines.push(
@@ -218,7 +316,7 @@ export async function verifySettledRoundProof(
 
 function summarize(checks: ReadinessCheck[]): Omit<
   MainnetReadinessReport,
-  "mode" | "checks"
+  "mode" | "checks" | "requirements"
 > {
   return {
     passCount: checks.filter((c) => c.status === "pass").length,
@@ -250,6 +348,7 @@ export async function runMainnetReadiness(
         "Network passphrase",
         "block",
         `expected mainnet passphrase, got ${JSON.stringify(input.networkPassphrase)}`,
+        { evidenceStatus: "invalid" },
       ),
     );
   }
@@ -265,6 +364,7 @@ export async function runMainnetReadiness(
         "RPC URL",
         "warn",
         "uses HTTP — prefer HTTPS for mainnet",
+        { evidenceStatus: "present" },
       ),
     );
   } else {
@@ -294,6 +394,7 @@ export async function runMainnetReadiness(
         "Contract id",
         "warn",
         `differs from frozen artifact (${MAINNET_ARTIFACTS.contractId})`,
+        { evidenceStatus: "present" },
       ),
     );
   }
@@ -333,10 +434,12 @@ export async function runMainnetReadiness(
       mode: "dry-run",
       checks,
       ...summarize(checks),
+      requirements: requirementsForChecks(checks),
     };
   }
 
   const rpcServer = deps.rpc ?? new rpc.Server(input.rpcUrl);
+  let rpcReady = false;
 
   try {
     await rpcServer.getHealth();
@@ -349,6 +452,7 @@ export async function runMainnetReadiness(
         `healthy (ledger ${latest.sequence})`,
       ),
     );
+    rpcReady = true;
   } catch (err) {
     checks.push(
       check(
@@ -364,45 +468,62 @@ export async function runMainnetReadiness(
     deps.fetchWasmHash ??
     ((contractId: string) => fetchContractWasmHash(rpcServer, contractId));
 
-  try {
-    const onChainHash = await fetchWasmHash(input.contractId);
-    if (onChainHash.toLowerCase() === input.expectedWasmHash.toLowerCase()) {
-      checks.push(
-        check(
-          "wasm-hash",
-          "Artifact wasm hash",
-          "pass",
-          "on-chain hash matches frozen artifact",
-        ),
-      );
-    } else {
+  if (!rpcReady) {
+    checks.push(
+      check("wasm-hash", "Artifact wasm hash", "block", "blocked — RPC is unavailable", {
+        evidenceStatus: "blocked",
+        blockedBy: ["rpc-reachable"],
+      }),
+    );
+  } else {
+    try {
+      const onChainHash = await fetchWasmHash(input.contractId);
+      if (onChainHash.toLowerCase() === input.expectedWasmHash.toLowerCase()) {
+        checks.push(
+          check(
+            "wasm-hash",
+            "Artifact wasm hash",
+            "pass",
+            "on-chain hash matches frozen artifact",
+          ),
+        );
+      } else {
+        checks.push(
+          check(
+            "wasm-hash",
+            "Artifact wasm hash",
+            "block",
+            `on-chain ${onChainHash} != artifact ${input.expectedWasmHash}`,
+          ),
+        );
+      }
+    } catch (err) {
       checks.push(
         check(
           "wasm-hash",
           "Artifact wasm hash",
           "block",
-          `on-chain ${onChainHash} != artifact ${input.expectedWasmHash}`,
+          err instanceof Error ? err.message : String(err),
         ),
       );
     }
-  } catch (err) {
-    checks.push(
-      check(
-        "wasm-hash",
-        "Artifact wasm hash",
-        "block",
-        err instanceof Error ? err.message : String(err),
-      ),
-    );
   }
 
-  if (!deps.reader) {
+  if (!rpcReady) {
+    checks.push(
+      check("settled-round", "Settled round proof", "block", "blocked — RPC is unavailable", {
+        evidenceStatus: "blocked",
+        blockedBy: ["rpc-reachable"],
+      }),
+    );
+  } else if (!deps.reader) {
     checks.push(
       check(
         "settled-round",
         "Settled round proof",
         "block",
         "reader dependency missing",
+        { evidenceStatus: "absent" },
       ),
     );
   } else {
@@ -446,102 +567,125 @@ export async function runMainnetReadiness(
           "GCDARJFKKSTJYAZC647H4ZSSSPXPPSKOWOHGMUNCT22VG74KXZ5BHVNR",
       );
 
-    try {
-      const contractBalance = await sacBalance(input.contractId);
-      if (contractBalance === 0n) {
-        checks.push(
-          check(
-            "contract-balance",
-            "Contract escrow balance",
-            "pass",
-            "native XLM SAC balance is 0",
-          ),
-        );
-      } else {
-        checks.push(
-          check(
-            "contract-balance",
-            "Contract escrow balance",
-            "block",
-            `expected 0 stroops, got ${contractBalance.toString()}`,
-          ),
-        );
-      }
-    } catch (err) {
+    if (!rpcReady) {
       checks.push(
-        check(
-          "contract-balance",
-          "Contract escrow balance",
-          "block",
-          err instanceof Error ? err.message : String(err),
-        ),
+        check("contract-balance", "Contract escrow balance", "block", "blocked — RPC is unavailable", {
+          evidenceStatus: "blocked",
+          blockedBy: ["rpc-reachable"],
+        }),
+        check("operator-balance", "Operator XLM balance", "block", "blocked — RPC is unavailable", {
+          evidenceStatus: "blocked",
+          blockedBy: ["rpc-reachable"],
+        }),
+        check("keeper-balance", "Keeper XLM balance", "block", "blocked — RPC is unavailable", {
+          evidenceStatus: "blocked",
+          blockedBy: ["rpc-reachable"],
+        }),
+        check("bidder-balance", "Bidder XLM balance", "block", "blocked — RPC is unavailable", {
+          evidenceStatus: "blocked",
+          blockedBy: ["rpc-reachable"],
+        }),
       );
-    }
-
-    const accountChecks: Array<{
-      id: string;
-      label: string;
-      account?: string;
-      min: bigint;
-    }> = [
-      {
-        id: "operator-balance",
-        label: "Operator XLM balance",
-        account: input.operatorAccount,
-        min: MAINNET_DEPLOY_MIN_XLM_STROOPS,
-      },
-      {
-        id: "keeper-balance",
-        label: "Keeper XLM balance",
-        account: input.keeperAccount,
-        min: MAINNET_MIN_FEE_RESERVE_STROOPS,
-      },
-      {
-        id: "bidder-balance",
-        label: "Bidder XLM balance",
-        account: input.bidderAccount,
-        min: MAINNET_MIN_FEE_RESERVE_STROOPS,
-      },
-    ];
-
-    for (const { id, label, account, min } of accountChecks) {
-      if (!account) {
-        checks.push(
-          check(id, label, "warn", "skipped — account not provided"),
-        );
-        continue;
-      }
+    } else {
       try {
-        const entry = await rpcServer.getAccountEntry(account);
-        const balance = BigInt(entry.balance().toString());
-        if (balance >= min) {
+        const contractBalance = await sacBalance(input.contractId);
+        if (contractBalance === 0n) {
           checks.push(
             check(
-              id,
-              label,
+              "contract-balance",
+              "Contract escrow balance",
               "pass",
-              `${balance.toString()} stroops (min ${min.toString()})`,
+              "native XLM SAC balance is 0",
             ),
           );
         } else {
           checks.push(
             check(
-              id,
-              label,
-              "warn",
-              `${balance.toString()} stroops below recommended ${min.toString()}`,
+              "contract-balance",
+              "Contract escrow balance",
+              "block",
+              `expected 0 stroops, got ${contractBalance.toString()}`,
             ),
           );
         }
       } catch (err) {
         checks.push(
           check(
-            id,
-            label,
+            "contract-balance",
+            "Contract escrow balance",
             "block",
             err instanceof Error ? err.message : String(err),
           ),
         );
+      }
+
+      const accountChecks: Array<{
+        id: string;
+        label: string;
+        account?: string;
+        min: bigint;
+      }> = [
+        {
+          id: "operator-balance",
+          label: "Operator XLM balance",
+          account: input.operatorAccount,
+          min: MAINNET_DEPLOY_MIN_XLM_STROOPS,
+        },
+        {
+          id: "keeper-balance",
+          label: "Keeper XLM balance",
+          account: input.keeperAccount,
+          min: MAINNET_MIN_FEE_RESERVE_STROOPS,
+        },
+        {
+          id: "bidder-balance",
+          label: "Bidder XLM balance",
+          account: input.bidderAccount,
+          min: MAINNET_MIN_FEE_RESERVE_STROOPS,
+        },
+      ];
+
+      for (const { id, label, account, min } of accountChecks) {
+        if (!account) {
+          checks.push(
+            check(id, label, "warn", "skipped — account not provided", {
+              evidenceStatus: "absent",
+            }),
+          );
+          continue;
+        }
+        try {
+          const entry = await rpcServer.getAccountEntry(account);
+          const balance = BigInt(entry.balance().toString());
+          if (balance >= min) {
+            checks.push(
+              check(
+                id,
+                label,
+                "pass",
+                `${balance.toString()} stroops (min ${min.toString()})`,
+              ),
+            );
+          } else {
+            checks.push(
+              check(
+                id,
+                label,
+                "warn",
+                `${balance.toString()} stroops below recommended ${min.toString()}`,
+              ),
+            );
+          }
+        } catch (err) {
+          checks.push(
+            check(
+              id,
+              label,
+              "block",
+              err instanceof Error ? err.message : String(err),
+            ),
+          );
+        }
       }
     }
   }
@@ -550,6 +694,7 @@ export async function runMainnetReadiness(
     mode: "live",
     checks,
     ...summarize(checks),
+    requirements: requirementsForChecks(checks),
   };
 }
 

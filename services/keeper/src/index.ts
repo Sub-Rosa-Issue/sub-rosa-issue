@@ -27,3 +27,13 @@ export {
   type KeeperDryRunSummary,
   type KeeperRunConfig,
 } from "./dry-run.js";
+export {
+  DEFAULT_CHECKPOINT_PATH,
+  KEEPER_CHECKPOINT_VERSION,
+  formatCheckpointDiagnostics,
+  loadKeeperCheckpoint,
+  validateKeeperCheckpoint,
+  type CheckpointDiagnostic,
+  type CheckpointLoadResult,
+  type KeeperCheckpoint,
+} from "./checkpoint.js";
