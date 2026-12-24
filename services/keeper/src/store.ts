@@ -68,6 +68,9 @@ export const DEFAULT_LEASE_MS = 120_000;
 
 export type RoundIdInput = bigint | number | string;
 
+/** Default queue path, overridable with `KEEPER_STORE_PATH`. */
+export const DEFAULT_STORE_PATH = ".keeper-store.json";
+
 /** Fresh owner id for a watcher process. */
 export function generateLeaseOwner(): string {
   return `keeper-${process.pid}-${randomUUID()}`;
@@ -180,7 +183,7 @@ export class KeeperStore {
     private readonly clock: Clock = systemClock,
   ) {
     this.storePath =
-      storePath || process.env.KEEPER_STORE_PATH || ".keeper-store.json";
+      storePath || process.env.KEEPER_STORE_PATH || DEFAULT_STORE_PATH;
     this.data = this.loadStore();
   }
 

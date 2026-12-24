@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { KeeperStore } from "./store.js";
-import { KeeperQueue, classifyRoundQueueMembership } from "./queue.js";
+import { KeeperQueue, inspectStoredRound, classifyRoundQueueMembership } from "./queue.js";
 
 describe("classifyRoundQueueMembership", () => {
   const TEST_STORE_PATH = path.join(process.cwd(), ".test-keeper-classify-store.json");
@@ -78,6 +78,23 @@ describe("classifyRoundQueueMembership", () => {
     assert.strictEqual(result.reason, "IN_FLIGHT");
     assert.strictEqual(result.queued, false);
     assert.strictEqual(queue.isInFlight("5"), true);
+    cleanUp();
+  });
+
+  it("inspecting the store reports a round another watcher has in flight", () => {
+    cleanUp();
+    const scope = { contractId: "C1", network: "N1" };
+    const watcherStore = new KeeperStore(TEST_STORE_PATH);
+    watcherStore.addRound("8", { lastStatus: "Open", ...scope });
+    new KeeperQueue(watcherStore, scope).claim();
+
+    const store = new KeeperStore(TEST_STORE_PATH);
+    const result = inspectStoredRound(store, "8", scope);
+    assert.strictEqual(result.reason, "IN_FLIGHT");
+    assert.strictEqual(result.queued, false);
+
+    // A restarted watcher still recovers the round it left in flight.
+    assert.strictEqual(new KeeperQueue(store, scope).isQueued("8"), true);
     cleanUp();
   });
 

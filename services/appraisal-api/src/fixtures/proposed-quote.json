@@ -1,0 +1,17 @@
+{
+  "x402Version": 2,
+  "resource": "https://example.com/appraise",
+  "accepts": [
+    {
+      "scheme": "exact",
+      "network": "stellar:testnet",
+      "payTo": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "amount": "0.10",
+      "asset": "USDC",
+      "maxTimeoutSeconds": 60,
+      "extra": {}
+    }
+  ],
+  "error": "Payment required",
+  "metadata": {}
+}
