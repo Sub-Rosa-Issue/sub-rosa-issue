@@ -86,8 +86,10 @@ export type AgentCommitOutcome =
 export function commitErrorCode(error: unknown): string {
   if (error instanceof Error) {
     const contractCode = (error as { contractErrorCode?: unknown }).contractErrorCode;
-    const base = error.name && error.name !== "Error" ? error.name : "CommitError";
-    return typeof contractCode === "number" ? `${base}#${contractCode}` : base;
+    const base = error.name;
+    if (base !== "SubRosaPreflightError" && base !== "SubRosaSubmitError" && base !== "SubRosaTransactionError") return "CommitError";
+    return typeof contractCode === "number" && PUBLIC_CONTRACT_CODES.has(contractCode)
+      ? `${base}#${contractCode}` : base;
   }
   return "CommitError";
 }
@@ -135,21 +137,25 @@ function assertCommitEligible(round: Round, roundId: bigint, clock: Clock): void
   }
 }
 
-const OUTCOME_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+// Public binding codes plus the existing preflight code used by the agent.
+const PUBLIC_CONTRACT_CODES = new Set([1, 2, 3, 4, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+const PUBLIC_QUOTE_CODES = new Set([
+  "QUOTE_EXCEEDS_CAP", "QUOTE_SPEND_EXCEEDED", "QUOTE_ASSET_MISMATCH",
+  "QUOTE_DESTINATION_MISMATCH", "QUOTE_EXPIRED", "QUOTE_INVALID",
+  "QUOTE_BODY_EMPTY", "QUOTE_BODY_OVERSIZED", "QUOTE_BODY_CREDENTIALS",
+]);
 
 /**
  * Public, secret-free outcome code for a stage failure. Never uses the error
  * message. Mandate refusals get their own codes, the commit stage keeps the SDK
- * code from `commitErrorCode`, and anything else is named by its error class.
+ * code from `commitErrorCode`, and unknown failures get a fixed fallback.
  */
 export function bidderOutcomeCode(stage: BidderStage, error: unknown): BidderOutcomeCode {
-  if (error instanceof AppraisalQuoteRefusalError) return `appraisal_refused:${error.code}`;
+  if (error instanceof AppraisalQuoteRefusalError && PUBLIC_QUOTE_CODES.has(error.code)) return `appraisal_refused:${error.code}`;
   if (error instanceof MandateCapError) return "mandate_cap_refused";
   if (error instanceof MandateError) return "mandate_invalid";
   if (stage === "commit") return commitErrorCode(error);
-  if (error instanceof Error && error.name !== "Error" && OUTCOME_NAME.test(error.name)) {
-    return error.name;
-  }
+  if (error instanceof TypeError) return "TypeError";
   return "unexpected_error";
 }
 
@@ -271,7 +277,7 @@ export async function runBidderAgent(config: BidderAgentConfig, dependencies: Bi
   const expectedDestination = config.appraisalPayTo ?? config.mandate.appraisalPayTo;
 
   const { paid, appraisal } = await runStage("appraisal", async () => {
-    log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)…`);
+    log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)`);
     const paidFetch = dependencies.createPaidFetch({
       secret: config.sessionSecret,
       network: config.x402Network ?? "stellar:testnet",
@@ -312,7 +318,7 @@ export async function runBidderAgent(config: BidderAgentConfig, dependencies: Bi
   const { bidValue, escrow, sealed } = await runStage("seal", async () => {
     const { bidValue, escrow } = bidFromAppraisal(appraisal.suggestedMaxBid, config.mandate);
     assertBidWithinMandate(config.mandate, bidValue, escrow);
-    log(`appraisal → bid ${stroopsToUsdc(bidValue)} USDC (escrow ${stroopsToUsdc(escrow)})`);
+    log(`appraisal -> bid ${stroopsToUsdc(bidValue)} USDC (escrow ${stroopsToUsdc(escrow)})`);
 
     assertCommitEligible(await reader.getRound(roundId), roundId, clock);
     const drand = config.drand ?? quicknet();

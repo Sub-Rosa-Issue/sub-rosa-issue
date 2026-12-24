@@ -350,6 +350,20 @@ describe("progress events when a stage refuses or fails", () => {
     assert.deepEqual(f.calls, { paid: 1, sealed: 1, committed: 1 });
   });
 
+  test("custom error names never reach progress events or cause retries", async () => {
+    const f = fixture();
+    f.config.onProgress = f.onProgress;
+    const custom = Object.assign(new Error("rejected"), { name: "PrivateCustomerValue" });
+    f.failCommitWith(custom);
+    await assert.rejects(runBidderAgent(f.config, f.deps), /rejected/);
+    const last = f.events[f.events.length - 1];
+    assert.ok(last && last.type === "stage-failed");
+    assert.equal(last.outcome, "CommitError");
+    assert.equal(bidderOutcomeCode("seal", custom), "unexpected_error");
+    assert.ok(!JSON.stringify(f.events).includes("PrivateCustomerValue"));
+    assert.deepEqual(f.calls, { paid: 1, sealed: 1, committed: 1 });
+  });
+
   test("a failure in preparation stops before any payment", async () => {
     const f = fixture();
     f.config.onProgress = f.onProgress;
