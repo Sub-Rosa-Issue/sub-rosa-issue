@@ -60,3 +60,29 @@ export {
   type LedgerDiscrepancyCode,
   type SpendingLedger,
 } from "./spending-ledger.js";
+
+export {
+  BIDDER_STAGE_ORDER,
+  PUBLIC_DECISION_EVENT_VERSION,
+  PUBLIC_DECISION_TRACE_VERSION,
+  RECORDED_BIDDER_RUN_VERSION,
+  DecisionTraceError,
+  assertNoPrivateFields,
+  assertPublicDecisionTrace,
+  buildPublicDecisionTrace,
+  convertRecordedBidderRun,
+  parseRecordedBidderRun,
+  type BidderStage as DecisionTraceStage,
+  type PublicDecisionEvent,
+  type PublicDecisionTrace,
+  type PublicDetailValue,
+  type PublicEventStatus,
+  type RecordedBidderRun,
+  type RecordedBidderStage,
+  type RecordedStageStatus,
+} from "./decision-trace.js";
+
+export {
+  convertDecisionTraceFile,
+  type ConvertDecisionTraceResult,
+} from "./convert-decision-trace.js";
