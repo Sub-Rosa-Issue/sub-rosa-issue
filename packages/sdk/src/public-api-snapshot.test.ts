@@ -73,6 +73,7 @@ const EXPECTED_EXPORTS = [
   "compareDeployment",
   "compareRoundIds",
   "diffKeeperStatusSnapshots",
+  "compareReceipts",
   "createSacBalanceReader",
   "defaultMainnetReadinessInput",
   "deploymentChecks",

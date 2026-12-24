@@ -219,6 +219,15 @@ export {
   type ReceiptEventsVerifyResult,
 } from "./receipt-events.js";
 export {
+  compareReceipts,
+  type ReceiptChange,
+  type ReceiptChangeCategory,
+  type ReceiptChangeValue,
+  type ReceiptComparisonRejection,
+  type ReceiptComparisonResult,
+  type ReceiptComparisonStatus,
+} from "./receipt-compare.js";
+export {
   verifyReceipt,
   type VerificationIssue,
   type VerificationResult,
