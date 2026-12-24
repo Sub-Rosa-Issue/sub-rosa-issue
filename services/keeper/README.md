@@ -33,6 +33,7 @@ The status API is served by `npm run serve` (or any process that calls `createSt
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/status` | Full status: all tracked rounds, health, uptime |
+| `GET` | `/status/backlog` | Aggregate queue backlog: counts, retry buckets, collection time |
 | `GET` | `/status/rounds/:id` | Single-round status view |
 | `GET` | `/status/health` | Health only (RPC + Drand) |
 | `GET` | `/healthz` | Liveness probe — cheap, suitable for load balancers |
@@ -95,6 +96,31 @@ Response shape (typed in `@sub-rosa/sdk` as `KeeperStatusResponse`):
   "now": "..."
 }
 ```
+
+### Queue backlog
+
+`GET /status/backlog` returns a read-only aggregate snapshot of the persisted
+queue scoped to the configured contract and network. It reads only queue and
+store state: it does not fetch ledger data, mutate leases, or include round,
+wallet, or contract identifiers.
+
+```json
+{
+  "available": true,
+  "counts": { "queued": 2, "inFlight": 1, "terminal": 4 },
+  "retryBuckets": { "0": 2, "1": 1, "2-3": 0, "4-7": 0, "8+": 0 },
+  "collectedAt": "2026-06-29T15:30:00.000Z"
+}
+```
+
+- `counts`: Each in-scope round is counted once as `queued`, `inFlight`, or
+  `terminal` (`Settled` / `Voided`).
+- `retryBuckets`: Active (queued + in-flight) rounds grouped by retry count:
+  `0`, `1`, `2-3`, `4-7`, `8+`.
+- `collectedAt`: ISO-8601 collection timestamp.
+- `available`: `false` with HTTP `503` and
+  `{ "available": false, "error": "queue backlog unavailable" }` when store or
+  queue state cannot be read. An empty queue is `200` with all counts at `0`.
 
 ### Round status fields
 
