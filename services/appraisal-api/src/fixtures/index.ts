@@ -47,6 +47,8 @@ export interface BaselineRecord {
   suggestedMaxBid: number;
 }
 
+export const unknownFields = loadFixture<Record<string, unknown>>("unknown-fields.json");
+
 export const allFixtures = [
   validRequest,
   validResponse,
@@ -54,4 +56,5 @@ export const allFixtures = [
   wrongTypes,
   oversizedText,
   invalidScoreValues,
+  unknownFields,
 ] as const;
