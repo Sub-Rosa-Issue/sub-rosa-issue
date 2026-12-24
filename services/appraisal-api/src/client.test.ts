@@ -358,7 +358,7 @@ describe("createPaidFetch request timeout", () => {
         body: "{}",
         signal: caller.signal,
       });
-      globalThis.setTimeout(() => caller.abort(reason), 20);
+      setTimeout(() => caller.abort(reason), 20);
       await assert.rejects(pending, (error: unknown) => error === reason);
     } finally {
       globalThis.fetch = originalFetch;

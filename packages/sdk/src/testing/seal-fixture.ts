@@ -46,14 +46,10 @@ export function sealFixture(overrides?: {
   identity?: Uint8Array;
   auditorPublicKey?: Uint8Array;
 }): Promise<SealedBid> {
-  const round = overrides?.round ?? BID_ROUND;
   return sealBid({
-    contractId: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-    bidderId: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
     value: overrides?.value ?? BID_VALUE,
     nonce: overrides?.nonce ?? BID_NONCE,
-    round,
-    revealRound: round,
+    round: overrides?.round ?? BID_ROUND,
     client: offlineClient,
     ...(overrides?.identity ? { identity: overrides.identity } : {}),
     ...(overrides?.auditorPublicKey

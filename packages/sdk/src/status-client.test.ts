@@ -368,17 +368,12 @@ describe("KeeperStatusClient readiness", () => {
   });
 
   it("errors never include keeper URL userinfo", async () => {
-    assert.throws(
-      () =>
-        client([LIVE], {
-          baseURL: "http://operator:hunter2@keeper.test",
-        }),
-      (error: unknown) => {
-        assert.ok(error instanceof Error);
-        assert.ok(!error.message.includes("hunter2"));
-        assert.ok(!error.message.includes("operator:"));
-        return true;
-      },
-    );
+    const { c } = client([LIVE], {
+      baseURL: "http://operator:hunter2@keeper.test",
+      fetchImpl: async (url) => { throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${String(url)}`); },
+    });
+    const verdict = await c.readiness();
+    assert.equal(verdict.ready === false && verdict.reason, "unavailable");
+    assert.ok(verdict.ready === false && !verdict.error.includes("hunter2") && !verdict.error.includes("operator:"));
   });
 });

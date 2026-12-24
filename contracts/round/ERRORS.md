@@ -28,8 +28,7 @@ stay in sync with `contracts/round/src/types.rs`.
 | 1–4     | Initialization & state lookup |
 | 10–22   | Lifecycle & timing |
 | 30–39   | Cryptography & validation |
-| 40–43   | Seal-round window & pagination |
-| 44–49   | Escrow accounting |
+| 40–49   | Escrow accounting |
 
 ## Initialization & state lookup (1–4)
 
@@ -75,9 +74,8 @@ stay in sync with `contracts/round/src/types.rs`.
 | 40 | `SealRoundTooEarly` | `commit` | `seal_round < round.reveal_round`: the seal names a Drand round before the one the auction committed to open. | The sealed bid is locked to the wrong Drand round. | Reseal the bid to the round published in the `created` event (`reveal_round`) and commit again; no escrow was moved. |
 | 41 | `SealRoundTooLate` | `commit` | `seal_round > round.reveal_round`: the seal names a Drand round after the one the auction committed to open. | The sealed bid is locked to the wrong Drand round. | Reseal the bid to the round published in the `created` event (`reveal_round`) and commit again; no escrow was moved. |
 | 42 | `InvalidSealRoundZero` | `create_round`, `commit` | `reveal_round == 0` at round creation, or `seal_round == 0` at commit. A zero or overflowing round can never be published by the Drand chain. | The Drand round number is malformed. | Use a positive round the quicknet chain can actually publish (`genesis + period × R` must fit in `u64`); check before locking escrow. |
-| 43 | `InvalidCursor` | `get_bidders_page` | The opaque pagination cursor is malformed or does not bind to the requested round and contract. | The bidder page cursor is not valid for this round. | Restart paging with `cursor = None` and pass each `next_cursor` unchanged. |
 
-## Escrow accounting (44–49)
+## Escrow accounting (40–49)
 
 Escrow conservation is one predicate, enforced by `reveal`, `clear`, `void`,
 and `settle`: committed escrow equals the settled payout plus refunds plus the
@@ -86,7 +84,7 @@ the round's bidder index.
 
 | Code | Variant | Raised by | Trigger | User-facing message | Suggested next action |
 | ---: | --- | --- | --- | --- | --- |
-| 44 | `EscrowNotConserved` | `reveal`, `clear`, `settle`, `void` | The round's escrow ledger does not satisfy `committed == payout + refunds + locked`; or the escrow it reports locked is not matched by indexed, unsettled bids; or a planned payout plus refunds would not drain exactly the locked balance. Concretely: a bidder index that drifted from the escrowed set (dropped, duplicated, or phantom bidder), a payout above the winner's escrow, a bid already marked settled, or a locked balance that survives a terminal round. | The round's escrow cannot be reconciled with the bids it was taken against, so no funds were moved. | Do not retry — the round's state is inconsistent. Export a receipt (`exportReceipt` / `getRound` + `getBidState` per bidder) and compare the bidder index against the escrowed set. If the index is intact, re-simulate from a fresh ledger view before escalating. |
+| 40 | `EscrowNotConserved` | `reveal`, `clear`, `settle`, `void` | The round's escrow ledger does not satisfy `committed == payout + refunds + locked`; or the escrow it reports locked is not matched by indexed, unsettled bids; or a planned payout plus refunds would not drain exactly the locked balance. Concretely: a bidder index that drifted from the escrowed set (dropped, duplicated, or phantom bidder), a payout above the winner's escrow, a bid already marked settled, or a locked balance that survives a terminal round. | The round's escrow cannot be reconciled with the bids it was taken against, so no funds were moved. | Do not retry — the round's state is inconsistent. Export a receipt (`exportReceipt` / `getRound` + `getBidState` per bidder) and compare the bidder index against the escrowed set. If the index is intact, re-simulate from a fresh ledger view before escalating. |
 
 Because the check runs before and after the transfers inside a single
 invocation, a rejection reverts every transfer the call had already made: a

@@ -10,6 +10,7 @@
 // scheme, a Stellar secret seed (starting with S), a hex secret, or a
 // bearer/API-key pattern before the string is surfaced in the UI.
 
+import { projectBidderDirectory } from "./bidder-directory";
 import type { DashboardData } from "./types";
 import type { DashboardSnapshot, DashboardPhase } from "@sub-rosa/sdk";
 
@@ -134,6 +135,8 @@ export function buildDashboardSummary(
   source: DashboardDataSource,
   stale: boolean,
 ): DashboardSummary {
+  // Counts use the same phase rules as the bidder directory.
+  const bidders = projectBidderDirectory(data);
   return {
     version: DASHBOARD_SUMMARY_VERSION,
     source,
@@ -144,11 +147,11 @@ export function buildDashboardSummary(
     },
     phase: data.keeper.currentPhase,
     participation: {
-      total: data.bidders.length,
-      committed: data.bidders.filter((bidder) => bidder.committed).length,
-      revealed: data.bidders.filter((bidder) => bidder.revealed).length,
-      valid: data.bidders.filter((bidder) => bidder.valid === true).length,
-      settled: data.bidders.filter((bidder) => bidder.settled).length,
+      total: bidders.length,
+      committed: bidders.filter((bidder) => bidder.committed).length,
+      revealed: bidders.filter((bidder) => bidder.revealed).length,
+      valid: bidders.filter((bidder) => bidder.valid === true).length,
+      settled: bidders.filter((bidder) => bidder.settled).length,
     },
     freshness: {
       fetchedAt: data.meta.fetchedAt,

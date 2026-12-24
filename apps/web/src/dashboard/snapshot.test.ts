@@ -236,6 +236,7 @@ test("dashboard summary preserves sealed and settled round statuses", () => {
   const sealed = buildDashboardSummary(sealedData, "live", false);
   assert.equal(sealed.round.status, "Revealing");
   assert.equal(sealed.participation.total, 2);
+  assert.equal(sealed.participation.valid, 0, "validity is not public before clearing");
 
   const settled = buildDashboardSummary(DASHBOARD_FIXTURE, "fixture", false);
   assert.equal(settled.round.status, "Settled");

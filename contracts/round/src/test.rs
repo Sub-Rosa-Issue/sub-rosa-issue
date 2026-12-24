@@ -12,8 +12,7 @@ use crate::storage::{
     TEMP_THRESHOLD,
 };
 use crate::types::{
-    BidState, ClearingRule, DataKey, Error, EscrowLedger, GlobalConfig, Round,
-    RoundAssetConfig, Status,
+    BidState, ClearingRule, DataKey, Error, EscrowLedger, GlobalConfig, Round, Status,
 };
 use crate::{conserved, SubRosaRound, SubRosaRoundClient};
 
@@ -180,6 +179,7 @@ pub fn native_xlm(env: &Env) -> RoundAssetConfig {
 }
 
 fn open_round(f: &Fixture, operator: &Address) -> u64 {
+    let asset_config = sac_asset_config(&f.env);
     f.client.create_round(
         operator,
         &b32(&f.env, 1),
@@ -342,7 +342,7 @@ fn create_round_rejects_overflowing_reveal_round() {
     let operator = Address::generate(&f.env);
     let res = f.client.try_create_round(
         &operator, &b32(&f.env, 1), &u64::MAX, &ClearingRule::HighestBid,
-        &1_500, &2_500, &Bytes::from_array(&f.env, b"a"), &native_xlm(&f.env),
+        &1_500, &2_500, &Bytes::from_array(&f.env, b"a"),
     );
     assert!(res.is_err());
 }
@@ -1847,7 +1847,7 @@ fn many_bidders_across_multiple_pages_settle_conserving_escrow() {
     // Walk the bidder index in three pages; the pages must agree with the full
     // list and report a stable total before anything is revealed.
     let mut paged: Vec<Address> = Vec::new(&f.env);
-    let mut cursor: Option<Bytes> = None;
+    let mut cursor: u32 = 0;
     loop {
         let page = f.client.get_bidders_page(&id, &cursor, &3);
         assert_eq!(
@@ -1857,10 +1857,10 @@ fn many_bidders_across_multiple_pages_settle_conserving_escrow() {
         for i in 0..page.data.len() {
             paged.push_back(page.data.get(i).unwrap());
         }
-        match page.next_cursor {
-            Some(next) => cursor = Some(next),
-            None => break,
+        if page.next_cursor == 0 {
+            break;
         }
+        cursor = page.next_cursor;
     }
     assert_eq!(paged.len(), 7);
     for i in 0..7 {
@@ -2283,13 +2283,8 @@ pub(super) const DOCUMENTED_ERROR_CODES: &[(Error, u32)] = &[
     (Error::NoValidBids, 37),
     (Error::RoundFull, 38),
     (Error::InvalidLimit, 39),
-    // ── 40–43: seal-round window & pagination ──
-    (Error::SealRoundTooEarly, 40),
-    (Error::SealRoundTooLate, 41),
-    (Error::InvalidSealRoundZero, 42),
-    (Error::InvalidCursor, 43),
-    // ── 44–49: escrow accounting ──
-    (Error::EscrowNotConserved, 44),
+    // ── 40–49: escrow accounting ──
+    (Error::EscrowNotConserved, 40),
 ];
 
 /// Convert an `Error` to its on-chain discriminant using the [`repr(u32)`]
@@ -2328,10 +2323,6 @@ pub(super) fn variant_name(e: Error) -> &'static str {
         Error::NoValidBids => "NoValidBids",
         Error::RoundFull => "RoundFull",
         Error::InvalidLimit => "InvalidLimit",
-        Error::SealRoundTooEarly => "SealRoundTooEarly",
-        Error::SealRoundTooLate => "SealRoundTooLate",
-        Error::InvalidSealRoundZero => "InvalidSealRoundZero",
-        Error::InvalidCursor => "InvalidCursor",
         Error::EscrowNotConserved => "EscrowNotConserved",
     }
 }
@@ -2353,7 +2344,7 @@ fn error_discriminants_match_document() {
 
 #[test]
 fn error_codes_have_no_duplicate_discriminants() {
-    // O(n²) is fine: n = 32. Done without `std::collections` because the
+    // O(n²) is fine: n = 28. Done without `std::collections` because the
     // contract's `#![no_std]` applies to this module.
     for (i, (variant_a, code_a)) in DOCUMENTED_ERROR_CODES.iter().enumerate() {
         let name_a = variant_name(*variant_a);
@@ -2380,7 +2371,7 @@ fn error_table_enumerates_every_variant() {
     // DOCUMENTED_ERROR_CODES.
     assert_eq!(
         DOCUMENTED_ERROR_CODES.len(),
-        32,
+        28,
         "DOCUMENTED_ERROR_CODES appears missing entries. The exhaustive \
          `variant_name` match already enforces parity at compile time — \
          update it together with this list and contracts/round/ERRORS.md."
@@ -2393,8 +2384,7 @@ fn error_codes_use_reserved_ranges() {
     //   1–4     → initialization/lookup
     //   10–22   → lifecycle/timing
     //   30–39   → crypto/validation
-    //   40–43   → seal-round window & pagination
-    //   44–49   → escrow accounting
+    //   40–49   → escrow accounting
     // New categories should pick a fresh, contiguous range — not collide with
     // logging conventions — and update ERRORS.md at the same time.
     for (variant, code) in DOCUMENTED_ERROR_CODES {
@@ -2425,7 +2415,6 @@ fn shared_pagination_round() -> (Fixture, u64, Vec<Address>) {
             &Bytes::from_array(&f.env, b"c"),
             &100,
             &Bytes::new(&f.env),
-            &2_000,
         );
         bidders.push_back(bidder);
     }
@@ -2524,7 +2513,6 @@ fn bidder_cursor_snapshot_survives_append_and_overwrite() {
             &Bytes::from_array(&f.env, b"c"),
             &100,
             &Bytes::new(&f.env),
-            &2_000,
         );
     }
     let second = f.client.get_bidders_page(&id, &first.next_cursor, &3);

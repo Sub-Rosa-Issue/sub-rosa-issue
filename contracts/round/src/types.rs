@@ -35,15 +35,8 @@ pub enum Error {
     NoValidBids = 37,
     RoundFull = 38,
     InvalidLimit = 39,
-    // Seal-round window (issue #376): a seal must name the round the auction
-    // committed to open — exactly `Round::reveal_round`, never ±1 or 0.
-    SealRoundTooEarly = 40,
-    SealRoundTooLate = 41,
-    InvalidSealRoundZero = 42,
-    // Paginated bidder reads: cursor is malformed or does not bind to the round.
-    InvalidCursor = 43,
     // Escrow accounting
-    EscrowNotConserved = 44,
+    EscrowNotConserved = 40,
 }
 
 /// Round lifecycle. Mirrors the state machine in PRD §6.

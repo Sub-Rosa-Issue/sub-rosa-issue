@@ -10,12 +10,7 @@ let time = createFakeTime();
 let calls = 0;
 let active = 0;
 let peak = 0;
-type FakeRound = { label: string; status: { tag: string; values: undefined } };
-const fakeRound = (label: string): FakeRound => ({
-  label,
-  status: { tag: "Open", values: undefined },
-});
-let read: () => Promise<FakeRound> = async () => fakeRound("ok");
+let read = async () => ({ label: "ok" });
 mock.module(new URL("../lib/time.tsx", import.meta.url).href, { namedExports: { useTime: () => time } });
 mock.module("@sub-rosa/sdk", { namedExports: {
   ROUND_PHASE_LABELS: { Open: "Open", Reveal: "Reveal", Settled: "Settled" },
@@ -23,14 +18,13 @@ mock.module("@sub-rosa/sdk", { namedExports: {
   SubRosaClient: class {
   async getRound() { calls++; active++; peak = Math.max(peak, active); try { return await read(); } finally { active--; } }
   async getBidders() { return ["bidder"]; }
-  async *bidders() { yield "bidder"; }
   async getBidState() { return { revealed_value: null }; }
 } } });
 const { useLiveRound } = await import("./useLiveRound");
 function deferred() {
-  let resolve!: (value: FakeRound) => void;
+  let resolve!: (value: { label: string }) => void;
   let reject!: (error: Error) => void;
-  const promise = new Promise<FakeRound>((a, b) => { resolve = a; reject = b; });
+  const promise = new Promise<{ label: string }>((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
 }
 async function mount() {
@@ -54,9 +48,9 @@ test("slow cycles never overlap and next cycle starts after completion plus dela
   try {
     await act(async () => time.scheduler.advance(5000));
     assert.equal(calls, 1); assert.equal(time.scheduler.pendingCount(), 0);
-    await act(async () => slow.resolve(fakeRound("first")));
+    await act(async () => slow.resolve({ label: "first" }));
     assert.equal(time.scheduler.pendingCount(), 1);
-    read = async () => fakeRound("second");
+    read = async () => ({ label: "second" });
     await act(async () => time.scheduler.advance(999)); assert.equal(calls, 1);
     await act(async () => time.scheduler.advance(1)); assert.equal(calls, 2);
     assert.equal((h.result.live?.round as unknown as { label: string }).label, "second");
@@ -68,7 +62,7 @@ for (const action of ["disable", "unmount"] as const) {
     const slow = deferred(); read = () => slow.promise;
     const h = await mount();
     if (action === "disable") await h.update(false); else await h.unmount();
-    await act(async () => slow.resolve(fakeRound("obsolete")));
+    await act(async () => slow.resolve({ label: "obsolete" }));
     assert.equal(h.result.live, null); assert.equal(time.scheduler.pendingCount(), 0);
     await act(async () => time.scheduler.advance(10_000)); assert.equal(calls, 1);
     if (action === "disable") await h.unmount();
@@ -80,8 +74,8 @@ test("obsolete effect cannot publish or overlap a replacement effect", async () 
   try {
     await h.update(true, 2n);
     assert.equal(calls, 1);
-    read = async () => fakeRound("new-round");
-    await act(async () => slow.resolve(fakeRound("old-round")));
+    read = async () => ({ label: "new-round" });
+    await act(async () => slow.resolve({ label: "old-round" }));
     assert.equal(calls, 2); assert.equal(peak, 1);
     assert.equal((h.result.live?.round as unknown as { label: string }).label, "new-round");
     assert.equal(time.scheduler.pendingCount(), 1);
@@ -92,7 +86,7 @@ test("failure exposes an error then successful polling clears it", async () => {
   const h = await mount();
   try {
     assert.equal(h.result.error, "The operation could not be completed. Please try again or contact support."); assert.equal(time.scheduler.pendingCount(), 1);
-    read = async () => fakeRound("recovered");
+    read = async () => ({ label: "recovered" });
     await act(async () => time.scheduler.advance(1000));
     assert.equal(h.result.error, null); assert.ok(h.result.live);
   } finally { await h.unmount(); }

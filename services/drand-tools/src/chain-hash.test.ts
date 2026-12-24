@@ -90,7 +90,7 @@ function stubDrand(
   });
 }
 
-async function fetchCheckedBeacon(): Promise<Beacon> {
+function fetchCheckedBeacon(): Promise<Beacon> {
   return getBeacon(fixture.round, undefined, loadDrandConfig());
 }
 

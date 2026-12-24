@@ -23,8 +23,7 @@ import {
 } from "./keeper.js";
 import type { SettlementGuard } from "./settlement-guard.js";
 import type { KeeperLogger } from "./keeper.js";
-import { KeeperQueue } from "./queue.js";
-import { generateLeaseOwner, KeeperStore } from "./store.js";
+import { KeeperStore } from "./store.js";
 import type {
   ResumableCheckpoint,
   TransactionHashVerifier,
@@ -46,10 +45,6 @@ export interface RunWatchLoopParams {
   verifyTransaction?: TransactionHashVerifier;
   /** Injectable wall clock and scheduler. Default: systemTime. */
   time?: PartialTimeContext;
-  /** Explicit lease owner id. Default: generated per process. */
-  owner?: string;
-  /** Lease duration in ms. Default: store default. */
-  leaseMs?: number;
   queue?: KeeperQueue;
   shutdownTimeoutMs?: number;
 }
@@ -76,84 +71,6 @@ async function resolveRoundIds(reader: SubRosaClient): Promise<bigint[]> {
     from: BigInt(process.env.WATCH_FROM ?? "1"),
     maxProbe: Number(process.env.WATCH_MAX_ROUNDS ?? "64"),
   });
-}
-
-export function validateStoredCheckpoint(
-  rounds: { contractId?: string; network?: string; roundId?: string }[],
-  config: { contractId: string; network: string },
-): void {
-  for (const r of rounds) {
-    if (r.contractId && r.contractId !== config.contractId) {
-      throw new Error(
-        `checkpoint contract mismatch: stored contract ${r.contractId} does not match config contract ${config.contractId}`,
-      );
-    }
-    if (r.network && r.network !== config.network) {
-      throw new Error(
-        `checkpoint network mismatch: stored network ${r.network} does not match config network ${config.network}`,
-      );
-    }
-  }
-}
-
-/** Whether a failure is a definitive on-chain rejection (not a transient network error). */
-export function isDefinitiveContractFailure(error: unknown): boolean {
-  if (typeof error === "string") return false;
-  const message = normalizeError(error).message;
-  if (!message) return false;
-  if (/ended with status FAILED/i.test(message)) return true;
-  return /HostError|Error\(Contract|RoundNotFound|WrongStatus|NotCleared|AlreadyCleared|AlreadySettled|NotVoidable/i.test(
-    message,
-  );
-}
-
-/**
- * Bounds in-flight round execution during shutdown by the given scheduler and timeout.
- */
-async function waitForInFlight<T>(
-  promise: Promise<T>,
-  opts: {
-    isStopping: () => boolean;
-    scheduler: Scheduler;
-    timeoutMs: number;
-    roundId: bigint;
-  },
-): Promise<T> {
-  const { isStopping, scheduler, timeoutMs, roundId } = opts;
-  let done = false;
-
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    const triggerTimeout = () => {
-      scheduler.setTimeout(() => {
-        if (!done) {
-          reject(new Error(`Shutdown timeout (${timeoutMs}ms) waiting for round ${roundId}`));
-        }
-      }, timeoutMs);
-    };
-
-    if (isStopping()) {
-      triggerTimeout();
-      return;
-    }
-
-    const checkInterval = 25;
-    const check = () => {
-      if (done) return;
-      if (isStopping()) {
-        triggerTimeout();
-        return;
-      }
-      scheduler.setTimeout(check, checkInterval);
-    };
-    scheduler.setTimeout(check, checkInterval);
-  });
-
-  return Promise.race([
-    promise.finally(() => {
-      done = true;
-    }),
-    timeoutPromise,
-  ]);
 }
 
 export interface ResumeCheckpointParams {
@@ -231,18 +148,7 @@ export async function runWatchLoop(params: RunWatchLoopParams): Promise<void> {
 
   const resolvedTime = resolveTimeContext(systemTime, time);
   const { clock, scheduler } = resolvedTime;
-  const deps: KeeperDeps = {
-    sdk,
-    drand,
-    log,
-    time: resolvedTime,
-    checkpoint,
-    settlementGuard,
-  };
-  const owner = explicitOwner?.trim() || generateLeaseOwner();
-  const queue = params.queue ?? new KeeperQueue(store, { contractId, network });
-  const shutdownTimeoutMs = params.shutdownTimeoutMs ?? 30_000;
-  const shouldStop = () => isStopping() || queue.isStopping();
+  const deps: KeeperDeps = { sdk, drand, log, time: resolvedTime, checkpoint };
 
   await resumeCheckpoint({ checkpoint, sdk, log, verifyTransaction });
 
@@ -272,17 +178,6 @@ export async function runWatchLoop(params: RunWatchLoopParams): Promise<void> {
       if (!storedRound) break;
 
       const roundId = BigInt(storedRound.roundId);
-      const claim = store.claimRound(roundId, {
-        owner,
-        contractId,
-        network,
-        ...(leaseMs !== undefined ? { leaseMs } : {}),
-      });
-      if (!claim.claimed) {
-        // Another watcher holds a live lease; leave the round untouched.
-        queue.release(roundId, {});
-        continue;
-      }
       try {
         const canSettleCheck = settlementGuard.canSettle(roundId);
         if (!canSettleCheck.allowed) {

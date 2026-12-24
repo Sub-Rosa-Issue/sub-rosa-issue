@@ -32,7 +32,7 @@ import { quicknet } from "@sub-rosa/tlock";
 import { KeeperCheckpointStore } from "./checkpoint.js";
 import { createSettlementGuard } from "./settlement-guard.js";
 import { createStatusServer, withGracefulShutdown } from "./status-server.js";
-import { generateLeaseOwner, KeeperStore, parseLeaseMs } from "./store.js";
+import { KeeperStore } from "./store.js";
 import { KeeperQueue } from "./queue.js";
 import { runWatchLoop } from "./watch-loop.js";
 
@@ -96,6 +96,7 @@ async function main() {
       reader,
       drand,
       storeRounds: () => store.listRounds(),
+      queue,
       settleIndicator: (rid) => {
         const entry = settlementGuard.getEntry(rid);
         if (!entry) return "none";
@@ -107,7 +108,7 @@ async function main() {
     });
     // Pass empty signals so HTTP server shutdown is coordinated after watch loop completes
     statusHandle = withGracefulShutdown(server, []);
-    diagnostics.info("status-api-http", `· status API: http://${statusHost}:${statusPort} (GET /status, /status/rounds/:id, /healthz, /status/health)`);
+    diagnostics.info("status-api-http", `· status API: http://${statusHost}:${statusPort} (GET /status, /status/backlog, /status/rounds/:id, /healthz, /status/health)`);
   } else {
     diagnostics.info("status-api-disabled-keeper-status-enable-false", "· status API disabled (KEEPER_STATUS_ENABLE=false)");
   }

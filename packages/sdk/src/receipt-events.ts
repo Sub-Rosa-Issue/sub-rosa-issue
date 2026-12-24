@@ -68,6 +68,287 @@ export interface ReceiptEventsVerifyResult {
   issues: ReceiptEventIssue[];
 }
 
+export interface ReceiptEventPageEntry<T> {
+  /** Stable source event identity, shared by overlapping pages. */
+  id: string;
+  ledger: number;
+  payload: T;
+}
+
+export interface ReceiptEventPage<T> {
+  events: readonly ReceiptEventPageEntry<T>[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export type ReceiptEventPageFetcher<T> = (
+  cursor: string | null,
+  signal: AbortSignal,
+) => Promise<ReceiptEventPage<T>>;
+
+export type ReceiptEventLimitReason =
+  | "max-pages"
+  | "max-events"
+  | "max-tracked-events"
+  | "cancelled";
+
+export interface ReceiptEventIteratorSummary {
+  complete: boolean;
+  stopReason: ReceiptEventLimitReason | null;
+  pagesRead: number;
+  eventsRead: number;
+  eventsYielded: number;
+  identicalDuplicates: number;
+}
+
+export interface ReceiptEventIteratorOptions {
+  initialCursor?: string | null;
+  maxPages?: number;
+  maxEvents?: number;
+  maxTrackedEvents?: number;
+  signal?: AbortSignal;
+}
+
+export class ReceiptEventConflictError extends Error {
+  constructor(readonly eventId: string) {
+    super(`conflicting payloads for receipt event ${eventId}`);
+    this.name = "ReceiptEventConflictError";
+  }
+}
+
+export class RepeatedReceiptCursorError extends Error {
+  constructor(readonly cursor: string) {
+    super(`receipt event page repeated cursor ${cursor}`);
+    this.name = "RepeatedReceiptCursorError";
+  }
+}
+
+export class InvalidReceiptEventPageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidReceiptEventPageError";
+  }
+}
+
+export interface ReceiptEventIterator<T>
+  extends AsyncIterableIterator<ReceiptEventPageEntry<T>> {
+  readonly summary: ReceiptEventIteratorSummary;
+  cancel(): void;
+}
+
+/**
+ * Fetch and normalize overlapping event pages. Results are ordered by ledger
+ * and stable event ID; exact repeats are ignored and conflicting IDs fail.
+ */
+export function createReceiptEventIterator<T>(
+  fetchPage: ReceiptEventPageFetcher<T>,
+  options: ReceiptEventIteratorOptions = {},
+): ReceiptEventIterator<T> {
+  return new NormalizedReceiptEventIterator(fetchPage, options);
+}
+
+function stablePayload(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stablePayload).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, child]) => `${JSON.stringify(key)}:${stablePayload(child)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "undefined";
+}
+
+function positiveLimit(value: number | undefined, fallback: number, name: string): number {
+  const limit = value ?? fallback;
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw new RangeError(`${name} must be a positive safe integer`);
+  }
+  return limit;
+}
+
+class NormalizedReceiptEventIterator<T> implements ReceiptEventIterator<T> {
+  private readonly controller = new AbortController();
+  private readonly maxPages: number;
+  private readonly maxEvents: number;
+  private readonly maxTrackedEvents: number;
+  private readonly seenCursors = new Set<string>();
+  private readonly uniqueEvents = new Map<string, { event: ReceiptEventPageEntry<T>; payload: string }>();
+  private orderedEvents: ReceiptEventPageEntry<T>[] = [];
+  private cursor: string | null;
+  private loading: Promise<void> | null = null;
+  private loaded = false;
+  private closed = false;
+  private readonly state: ReceiptEventIteratorSummary = {
+    complete: false,
+    stopReason: null,
+    pagesRead: 0,
+    eventsRead: 0,
+    eventsYielded: 0,
+    identicalDuplicates: 0,
+  };
+  private readonly onExternalAbort: () => void;
+  private readonly externalSignal: AbortSignal | undefined;
+
+  constructor(
+    private readonly fetchPage: ReceiptEventPageFetcher<T>,
+    options: ReceiptEventIteratorOptions,
+  ) {
+    this.cursor = options.initialCursor ?? null;
+    this.maxPages = positiveLimit(options.maxPages, 1000, "maxPages");
+    this.maxEvents = positiveLimit(options.maxEvents, 10000, "maxEvents");
+    this.maxTrackedEvents = positiveLimit(
+      options.maxTrackedEvents,
+      10000,
+      "maxTrackedEvents",
+    );
+    if (this.cursor !== null) this.seenCursors.add(this.cursor);
+    this.onExternalAbort = () => this.cancel();
+    this.externalSignal = options.signal;
+    if (options.signal?.aborted) {
+      this.cancel();
+    } else {
+      options.signal?.addEventListener("abort", this.onExternalAbort, { once: true });
+    }
+  }
+
+  get summary(): ReceiptEventIteratorSummary {
+    return { ...this.state };
+  }
+
+  [Symbol.asyncIterator](): ReceiptEventIterator<T> {
+    return this;
+  }
+
+  async next(): Promise<IteratorResult<ReceiptEventPageEntry<T>>> {
+    if (this.closed) return { done: true, value: undefined };
+    if (!this.loading) this.loading = this.load();
+    await this.loading;
+    if (this.closed || this.state.stopReason === "cancelled") {
+      this.closed = true;
+      return { done: true, value: undefined };
+    }
+    const event = this.orderedEvents[this.state.eventsYielded];
+    if (!event) {
+      this.closed = true;
+      return { done: true, value: undefined };
+    }
+    this.state.eventsYielded++;
+    return { done: false, value: event };
+  }
+
+  async return(): Promise<IteratorResult<ReceiptEventPageEntry<T>>> {
+    if (!this.loaded) this.cancel();
+    this.closed = true;
+    return { done: true, value: undefined };
+  }
+
+  cancel(): void {
+    if (this.loaded || this.state.stopReason === "cancelled") return;
+    this.state.complete = false;
+    this.state.stopReason = "cancelled";
+    this.controller.abort();
+    this.closed = true;
+  }
+
+  private async load(): Promise<void> {
+    try {
+      while (!this.controller.signal.aborted) {
+        if (this.state.pagesRead >= this.maxPages) {
+          this.state.stopReason = "max-pages";
+          break;
+        }
+        if (this.cursor !== null && !this.seenCursors.has(this.cursor)) {
+          this.seenCursors.add(this.cursor);
+        }
+        const page = await this.fetchPage(this.cursor, this.controller.signal);
+        if (this.controller.signal.aborted) break;
+        this.validatePage(page);
+        this.state.pagesRead++;
+        this.state.eventsRead += page.events.length;
+
+        let reachedLimit = false;
+        for (const event of page.events) {
+          if (
+            !event ||
+            typeof event.id !== "string" ||
+            event.id.trim() === "" ||
+            !Number.isSafeInteger(event.ledger) ||
+            event.ledger < 0
+          ) {
+            throw new InvalidReceiptEventPageError(
+              "receipt events require a non-empty ID and non-negative integer ledger",
+            );
+          }
+          const payload = stablePayload(event.payload);
+          const previous = this.uniqueEvents.get(event.id);
+          if (previous) {
+            if (
+              previous.event.ledger !== event.ledger ||
+              previous.payload !== payload
+            ) {
+              throw new ReceiptEventConflictError(event.id);
+            }
+            this.state.identicalDuplicates++;
+            continue;
+          }
+          if (this.uniqueEvents.size >= this.maxEvents) {
+            this.state.stopReason = "max-events";
+            reachedLimit = true;
+            break;
+          }
+          if (this.uniqueEvents.size >= this.maxTrackedEvents) {
+            this.state.stopReason = "max-tracked-events";
+            reachedLimit = true;
+            break;
+          }
+          this.uniqueEvents.set(event.id, { event, payload });
+        }
+        if (reachedLimit) break;
+
+        if (!page.hasMore) {
+          this.state.complete = true;
+          this.state.stopReason = null;
+          break;
+        }
+        if (page.nextCursor === null || page.nextCursor.trim() === "") {
+          throw new InvalidReceiptEventPageError(
+            "receipt event page with hasMore=true must provide a nextCursor",
+          );
+        }
+        if (this.seenCursors.has(page.nextCursor)) {
+          throw new RepeatedReceiptCursorError(page.nextCursor);
+        }
+        this.seenCursors.add(page.nextCursor);
+        this.cursor = page.nextCursor;
+      }
+    } catch (error) {
+      if (!this.controller.signal.aborted) throw error;
+      this.state.complete = false;
+      this.state.stopReason = "cancelled";
+    } finally {
+      this.loaded = true;
+      this.externalSignal?.removeEventListener("abort", this.onExternalAbort);
+      this.orderedEvents = [...this.uniqueEvents.values()]
+        .map(({ event }) => event)
+        .sort((a, b) => a.ledger - b.ledger || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    }
+  }
+
+  private validatePage(page: ReceiptEventPage<T>): void {
+    if (
+      page === null ||
+      typeof page !== "object" ||
+      !Array.isArray(page.events) ||
+      typeof page.hasMore !== "boolean" ||
+      !(page.nextCursor === null || typeof page.nextCursor === "string")
+    ) {
+      throw new InvalidReceiptEventPageError("receipt event page has an invalid shape");
+    }
+  }
+}
+
 // ── Internal helpers ──────────────────────────────────────────────────────
 
 const SETTLE_ALTERNATIVES: ReadonlySet<string> = new Set(["settled", "voided"]);

@@ -9,7 +9,6 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLogger } from "../packages/logging/src/index.cjs";
-import { normalizeError } from "../packages/logging/src/errors.cjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const logger = createLogger("scripts.check-rust-toolchain");
@@ -83,7 +82,7 @@ export function validateRustToolchainAlignment(repoRoot = root) {
       );
     }
   } catch (err) {
-    errors.push(normalizeError(err).message || "Unknown rust-toolchain.toml read failure");
+    errors.push(err instanceof Error ? err.message : "Unknown rust-toolchain.toml read failure");
   }
 
   const entries = findWorkflowRustToolchains(join(repoRoot, ".github/workflows"));

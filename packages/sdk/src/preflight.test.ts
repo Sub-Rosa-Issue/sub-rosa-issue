@@ -383,22 +383,15 @@ describe("SubRosaClient escrow conservation preflight", () => {
   ): void {
     Object.defineProperty(client.contract, "get_bidders_page", {
       configurable: true,
-      value: async (args: { cursor: Buffer | undefined; limit: number }) => {
-        const offset = args.cursor ? Number(args.cursor.readBigUInt64BE(0)) : 0;
-        const nextOffset =
-          offset + args.limit >= bidders.length ? -1 : offset + args.limit;
-        const next_cursor =
-          nextOffset < 0 ? undefined : Buffer.alloc(41).fill(0, 0, 33).fill(0, 34);
-        if (next_cursor) next_cursor.writeBigUInt64BE(BigInt(nextOffset), 0);
-        return mockAssembledTransaction<unknown>("settle", {
+      value: async (args: { cursor: number; limit: number }) =>
+        mockAssembledTransaction<unknown>("settle", {
           parsed: new Ok({
-            data: bidders.slice(offset, offset + args.limit),
-            next_cursor,
-            has_more: next_cursor !== undefined,
+            data: bidders.slice(args.cursor, args.cursor + args.limit),
+            next_cursor:
+              args.cursor + args.limit >= bidders.length ? 0 : args.cursor + args.limit,
             total: bidders.length,
           }),
-        });
-      },
+        }),
     });
     Object.defineProperty(client.contract, "get_bid_state", {
       configurable: true,
