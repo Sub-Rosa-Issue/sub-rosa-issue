@@ -34,6 +34,17 @@ interface FakeIndex {
   pages?: (data: string[]) => string[];
 }
 
+function encodeCursor(offset: number): Buffer {
+  const buf = Buffer.alloc(41);
+  buf.writeBigUInt64BE(BigInt(offset), 0);
+  return buf;
+}
+
+function decodeCursor(cursor: Uint8Array | undefined): number {
+  if (!cursor) return 0;
+  return Number(Buffer.from(cursor).readBigUInt64BE(0));
+}
+
 /** A page source over an in-memory bidder index, with hooks to corrupt it. */
 function source(options: FakeIndex): EscrowConservationSource & { calls: number } {
   const pageSize = options.pageSize ?? 100;
@@ -42,19 +53,23 @@ function source(options: FakeIndex): EscrowConservationSource & { calls: number 
     get calls() {
       return calls;
     },
-    async getBiddersPage(cursor: number, limit: number): Promise<BiddersPage> {
+    async getBiddersPage(cursor: Uint8Array | undefined, limit: number): Promise<BiddersPage> {
       calls += 1;
+      const offset = decodeCursor(cursor);
       const size = Math.max(1, Math.min(limit, pageSize));
-      const slice = options.bidders.slice(cursor, cursor + size);
+      const slice = options.bidders.slice(offset, offset + size);
       const data = options.pages ? options.pages(slice) : slice;
+      const nextOffset = options.nextCursor
+        ? options.nextCursor(offset)
+        : offset + size >= options.bidders.length
+          ? -1
+          : offset + size;
+      const next_cursor = nextOffset < 0 ? undefined : encodeCursor(nextOffset);
       return {
         data,
-        next_cursor: options.nextCursor
-          ? options.nextCursor(cursor)
-          : cursor + size >= options.bidders.length
-            ? 0
-            : cursor + size,
-        total: options.totals ? options.totals(cursor) : options.bidders.length,
+        next_cursor,
+        has_more: next_cursor !== undefined,
+        total: options.totals ? options.totals(offset) : options.bidders.length,
       };
     },
     async getBidState(bidder: string): Promise<BidState | undefined> {
