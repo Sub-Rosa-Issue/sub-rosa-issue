@@ -25,8 +25,10 @@
     "./network": "./src/network.ts"
   },
   "scripts": {
-    "test": "node --import tsx --test src/asset-config.test.ts src/client.test.ts src/conservation-report.test.ts src/conservation.test.ts src/encoding.test.ts src/encrypted-blob.test.ts src/errors.test.ts src/export-receipt.test.ts src/ids.test.ts src/mainnet-readiness.test.ts src/network.test.ts src/preflight.test.ts src/public-api-snapshot.test.ts src/receipt.test.ts src/redact.test.ts src/round-status.test.ts src/status-client.test.ts src/truncate.test.ts src/verify.test.ts",
+    "test": "node --import tsx --test src/asset-config.test.ts src/client.test.ts src/conservation-report.test.ts src/conservation.test.ts src/encoding.test.ts src/encrypted-blob.test.ts src/errors.test.ts src/export-receipt.test.ts src/ids.test.ts src/mainnet-readiness.test.ts src/network.test.ts src/preflight.test.ts src/public-api-snapshot.test.ts src/receipt.test.ts src/redact.test.ts src/round-status.test.ts src/status-client.test.ts src/truncate.test.ts src/readiness-diff.test.ts src/preflight-cost.test.ts src/observer.test.ts src/release-manifest.test.ts src/verify.test.ts src/receipt-compare.test.ts src/asset-reconcile.test.ts",
     "example:conservation": "node --import tsx scripts/conservation-report-example.ts",
+    "release-manifest:check": "node --import tsx scripts/release-manifest-check.ts",
+    "asset:reconcile": "node --import tsx src/asset-reconcile-cli.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

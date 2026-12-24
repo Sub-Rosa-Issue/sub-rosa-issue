@@ -1,3 +1,70 @@
+# @sub-rosa/sdk
+
+TypeScript SDK for Sub Rosa sealed rounds on Stellar and Soroban.
+
+## Read-only transaction progress observer
+
+Use the transaction progress observer to follow a transaction that was already
+submitted. The observer only reads status through the transport you provide. It
+never signs or resubmits the transaction.
+
+```ts
+import {
+  observeTransactionProgress,
+  type TransactionStatusTransport,
+} from "@sub-rosa/sdk";
+
+// Read-only transport. Replace with Soroban RPC getTransaction in your app.
+const transport: TransactionStatusTransport = async (reference) => {
+  const record = await myReadOnlyStatusLookup(reference.hash);
+  if (!record) return null; // temporary absence, keep polling
+  return { phase: record.phase, hash: reference.hash, ledger: record.ledger };
+};
+
+const result = await observeTransactionProgress({
+  reference: { hash: "deadbeef", networkPassphrase, contractId },
+  transport,
+  intervalMs: 1_500,
+  timeoutMs: 30_000,
+  onProgress: (snapshot) => console.log("status:", snapshot.phase),
+});
+
+console.log(result.outcome);
+```
+
+Example with a transport that returns `null`, then `pending`, then `success`:
+
+```text
+status: absent
+status: pending
+status: success
+terminal
+```
+
+### Outcomes
+
+- `terminal`: the transaction reached `success` or `failed`. Includes
+  `lastSnapshot` and `elapsedMs`.
+- `timeout`: the bounded `timeoutMs` expired while the transaction stayed
+  pending, absent, or the transport kept failing. Includes `lastSnapshot` and
+  `lastError`.
+- `cancelled`: the caller aborted `signal` or called `observer.cancel()`.
+
+### Behavior
+
+- Pass a `PublicTransactionReference` (`hash` plus optional network and contract
+  ids). No secret or key is accepted.
+- `transport` is injectable. `null` or `undefined` from the transport means
+  "temporarily absent" and polling continues.
+- `onProgress` fires once per status change. Repeated identical snapshots are
+  dropped, including same-phase updates with the same ledger and detail.
+- Thrown transport errors are treated as temporary read failures and retried
+  until the timeout.
+- Use `signal` or `createTransactionProgressObserver(...).cancel()` to stop
+  early. Both resolve with `outcome: "cancelled"`.
+
+Tests: `pnpm --filter @sub-rosa/sdk test` (covers delayed visibility, repeated
+status, terminal rejection, timeout, and cancellation).
 # `@sub-rosa/sdk`
 
 TypeScript client for reading and submitting Sub Rosa Round contract calls.
@@ -160,7 +227,96 @@ pnpm mainnet:verify                                                 # settlement
 mainnet RPC, so CI can prove each mismatch field fails and a matching recording
 passes.
 
+### Comparing two rehearsal runs
+
+`--compare` answers "which checks improved or regressed between two saved runs?" It evaluates both fixtures with the *current* readiness rules, matches checks by their stable `id`, and prints a report. It is fully offline: no RPC, no transaction, no signing key.
+
+```bash
+pnpm mainnet:ready -- --compare before.json after.json                       # text report
+pnpm mainnet:ready -- --compare before.json after.json --json                # JSON report
+pnpm mainnet:ready -- --compare before.json after.json --fail-on-regression  # exit 1 if worse
+```
+
+Each check lands in one bucket: **new blockers** (now blocking, was not), **resolutions** (severity went down), **new warnings** (now warning, previously passing), **missing evidence** (a check that ran before is absent, or a deployment field can no longer be read). Checks that exist only in the later run and pass are listed as informational. The later run is a **regression** when it has any new blocker, new warning or missing evidence. Output is sorted by check id, so reordering a fixture changes nothing and the report is identical on every machine.
+
+Exit codes: `0` normally, `1` with `--fail-on-regression` when the later run is a regression, `2` when an input cannot be used (for example a fixture missing `tokenContract`, or `--compare` without two paths). Without `--compare`, `mainnet:ready` behaves exactly as before.
+
+Try it with the recorded fixtures in `packages/sdk/fixtures/readiness-compare/`:
+
+```text
+$ pnpm mainnet:ready -- --compare packages/sdk/fixtures/readiness-compare/baseline.json packages/sdk/fixtures/readiness-compare/regressed.json
+New blockers (2)
+  - settled-round [pass -> block]: status Committed != Settled
+  - wasm-hash [pass -> block]: Artifact wasm hash disagrees with the committed manifest: manifest 3539…30c7, deployment 0000…0000
+Resolutions (0)
+Missing evidence (0)
+Unchanged checks: 8
+Result: REGRESSION
+
+## Estimating a round's simulation cost
+
+`summarizePreflightCosts(results)` reduces the results of `evaluatePreflight` (create, commit, reveal, settle, ...) into one report, so you can size a whole round before running an integration demo. It is pure and offline.
+
+```ts
+import { summarizePreflightCosts } from "@sub-rosa/sdk";
+
+const report = summarizePreflightCosts(results);
+report.operations.reveal?.metrics.instructions.peak; // "3400000"
+```
+
+- **Per operation and overall:** `attempts`, `succeeded`, `failed`, and for each of `baseFee`, `resourceFee`, `instructions`, `readOnlyEntries`, `readWriteEntries` a `total`, a `peak`, and how many successful samples reported it (`samples`) or did not (`missing`). Repeated operations, such as several reveals, add up.
+- **Base and resource fees stay separate**, exactly as the SDK reports them (`fee.transactionFee` and `fee.minResourceFee`). `combinedFee` is their plain sum over samples that reported both.
+- **Missing estimates mark the group `incomplete`**, with `missingMetrics` naming what is absent. An operation with no successful sample is also incomplete: there is nothing to estimate from.
+- **Failed operations are kept apart.** They are listed in `failures` with their kind, message and any partial estimate, and never enter a total or a peak, so a failed settle cannot look cheap.
+- **Exact integers.** Totals are computed with `bigint` and reported as decimal strings, so the report is JSON-safe and nothing passes through a double. A `number` input that is not an exact non-negative integer (above `2^53 - 1`, fractional or negative) is refused with `PreflightCostInputError`; pass a `bigint` for large values.
+
+Offline example (no RPC, no key):
+
+```bash
+pnpm --filter @sub-rosa/sdk exec tsx scripts/preflight-cost-example.ts
+```
+
+For the round in that script, the report includes:
+
+```json
+{
+  "reveal": { "attempts": 3, "resourceFee": { "total": "125000", "peak": "44000" },
+              "instructions": { "total": "6400000", "peak": "3400000", "samples": 2, "missing": 1 },
+              "incomplete": true },
+  "failures": [{ "index": 5, "operation": "settle", "kind": "contract_error",
+                 "message": "Contract rejected call: reveal window still open", "estimates": { "baseFee": "100" } }],
+  "combinedFee": { "total": "208500", "peak": "52100", "samples": 5, "missing": 0 },
+  "incomplete": true
+}
+```
+
 ## Keeper status client
+
+Multiple rounds can be loaded with bounded concurrency and duplicate round ids
+are fetched once:
+
+```ts
+const outcomes = await client.getRounds([1, 2, 1, 3], {
+  concurrency: 2,
+  timeoutMs: 2500,
+  signal,
+});
+// [fulfilled/rejected outcomes follow [1, 2, 1, 3] input order]
+```
+
+## Local release manifest check
+
+`release-manifest:check` resolves declared `files`, `artifacts`, or `references`
+entries under an explicit fixture directory and performs no network access:
+
+```bash
+pnpm --filter @sub-rosa/sdk release-manifest:check -- \
+  --manifest ./release-manifest.json --fixture ./release-fixture
+# ok
+```
+
+A mismatch is printed as `kind<TAB>portable/path<TAB>message` and exits 1;
+usage errors exit 2.
 
 `KeeperStatusClient` caps status response bodies at `MAX_STATUS_RESPONSE_BYTES`
 (`1048576` bytes / 1 MiB, configurable via `maxResponseBytes`) before JSON

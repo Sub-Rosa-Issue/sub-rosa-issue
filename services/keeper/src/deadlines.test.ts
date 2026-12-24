@@ -248,6 +248,48 @@ describe("buildDeadlineForecast — unavailable and terminal rounds", () => {
   });
 });
 
+describe("buildDeadlineForecast — completed phases", () => {
+  it("leaves out past deadlines of phases a round has completed", () => {
+    const forecast = buildDeadlineForecast(
+      status([
+        round("1", {
+          status: "Revealing",
+          commitDeadline: NOW - 600,
+          revealDeadline: NOW + 60,
+          voidableAfter: NOW + 1_800,
+        }),
+        round("2", {
+          status: "Cleared",
+          commitDeadline: NOW - 1_200,
+          revealDeadline: NOW - 600,
+          voidableAfter: NOW + 1_800,
+        }),
+      ]),
+    );
+
+    assert.equal(forecast.groups.overdue.length, 0);
+    assert.deepEqual(
+      forecast.groups.imminent.map((entry) => [entry.roundId, entry.kind]),
+      [["1", "reveal"]],
+    );
+    assert.deepEqual(
+      forecast.groups.soon.map((entry) => [entry.roundId, entry.kind]),
+      [["1", "void"], ["2", "void"]],
+    );
+  });
+
+  it("still reports a reveal deadline missed while revealing", () => {
+    const forecast = buildDeadlineForecast(
+      status([round("1", { status: "Revealing", revealDeadline: NOW - 1 })]),
+    );
+
+    assert.deepEqual(
+      forecast.groups.overdue.map((entry) => entry.kind),
+      ["reveal"],
+    );
+  });
+});
+
 describe("buildDeadlineForecast — deterministic ordering", () => {
   it("sorts equal deadlines by exact round id, not lexicographically", () => {
     const deadline = NOW + 5_000;

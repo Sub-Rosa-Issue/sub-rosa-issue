@@ -437,6 +437,13 @@ function deadlineFor(round: RoundStatusView, kind: DeadlineKind): number | null 
   }
 }
 
+/** Phases that are already complete leave nothing to forecast. */
+function isDeadlineApplicable(status: RoundStatus, kind: DeadlineKind): boolean {
+  if (kind === "commit") return status === "Open" || status === "Unknown";
+  if (kind === "reveal") return status !== "Cleared";
+  return true;
+}
+
 function classifyUrgency(deadline: number, now: number): DeadlineUrgency {
   if (deadline < now) return "overdue";
   if (deadline <= now + DEADLINE_IMMINENT_SECONDS) return "imminent";
@@ -461,7 +468,8 @@ function emptyGroups(): DeadlineForecastGroups {
  * Build a read-only forecast of upcoming commit, reveal and void deadlines
  * from an existing keeper status snapshot.
  *
- * Terminal rounds (Settled/Voided) are excluded. Deadlines the snapshot does
+ * Terminal rounds (Settled/Voided) are excluded, and so are deadlines of phases
+ * a round has already completed. Deadlines the snapshot does
  * not provide go into `unavailable` rather than being guessed. Deadlines are
  * included up to and including `now + lookaheadSeconds`; equal deadlines are
  * ordered by exact round id and then commit → reveal → void.
@@ -494,6 +502,7 @@ export function buildDeadlineForecast(
     }
 
     for (const kind of DEADLINE_KINDS) {
+      if (!isDeadlineApplicable(round.status, kind)) continue;
       const deadline = deadlineFor(round, kind);
       const entry: DeadlineEntry = {
         roundId: round.roundId,
