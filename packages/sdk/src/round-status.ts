@@ -174,7 +174,8 @@ export function nextKeeperRoundDeadline(
       revealReady: view.revealReady,
     };
   }
-  if (nowSeconds >= deadline) {
+  // The contract rejects only after the deadline, so that second still counts.
+  if (nowSeconds > deadline) {
     return {
       kind: "overdue",
       phase,

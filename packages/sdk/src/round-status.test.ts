@@ -123,7 +123,7 @@ describe("keeper round view helpers", () => {
     assert.equal(isKeeperRoundSettlementPending(viewFor("Settled", "terminal")), false);
   });
 
-  it("uses the supplied time and treats the exact deadline as overdue", () => {
+  it("uses the supplied time and keeps the exact deadline second open", () => {
     const open = {
       ...viewFor("Open"),
       commitDeadline: 100,
@@ -136,6 +136,13 @@ describe("keeper round view helpers", () => {
       revealReady: false,
     });
     assert.deepEqual(nextKeeperRoundDeadline(open, 100), {
+      kind: "deadline",
+      phase: "commit",
+      deadline: 100,
+      remainingSeconds: 0,
+      revealReady: false,
+    });
+    assert.deepEqual(nextKeeperRoundDeadline(open, 101), {
       kind: "overdue",
       phase: "commit",
       deadline: 100,

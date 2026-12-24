@@ -1,4 +1,108 @@
-# `@sub-rosa/web`
+# Sub Rosa web app
+
+The monitoring dashboard lives in `src/pages/DashboardPage.tsx` and reads data
+through `src/hooks/useDashboardData.ts`.
+
+## Dashboard data freshness
+
+`projectDashboardFreshness` in `src/dashboard/freshness.ts` builds a typed
+freshness projection for each public dashboard section.
+
+- `round` uses `meta.fetchedAt`.
+- `keeper` uses the newest valid `keeper.lastActionAt` or action-history timestamp.
+- `bidders` and `settlement` have no section timestamp and report `unknown`.
+- Missing or invalid timestamps report `unknown`.
+- Future timestamps have zero age and report `fresh`.
+
+The dashboard shows the projection in `FreshnessBreakdown`, including last
+observed time, age, source (`Fixture` or `Live`), and a text freshness status.
+The age indicator updates on a local one-second timer without network requests.
+A change of contract or round replaces the data and clears old observations.
+
+### Reproducible example
+
+```ts
+import { DASHBOARD_FIXTURE } from "./src/dashboard/fixture";
+import { projectDashboardFreshness } from "./src/dashboard/freshness";
+
+const freshness = projectDashboardFreshness(DASHBOARD_FIXTURE, {
+  nowMs: Date.parse("2026-06-01T17:20:00.000Z"),
+  source: "fixture",
+});
+
+for (const section of freshness.sections) {
+  console.log(
+    `${section.label}: ${section.state} (${section.ageMs ?? "unknown"})`,
+  );
+}
+```
+
+Expected output:
+
+```text
+Round Status: stale (313800)
+Keeper Status: stale (313800)
+Bidder Progress: unknown (unknown)
+Settlement: unknown (unknown)
+```
+
+## Lifecycle transcript helpers
+
+The helpers in `src/demo/trace.ts` build transcript rows, calculate keyboard
+targets and update playback state. See `src/demo/lifecycle-playback.test.ts`
+for examples. The player still needs to connect these helpers to its controls.
+
+## Accessible settlement announcements
+
+`LiveSettlementCard` shows the public settlement state of the active round and keeps
+a bounded visible history. It also renders a polite live region for screen
+reader users. The transition model lives in
+`src/lib/settlementTransitions.ts`, and `src/hooks/useSettlementAnnouncements.ts` derives
+only public fields from the live round snapshot.
+
+The model is scoped by network and round. Duplicate refreshes are dropped, and
+a change is announced only after two identical observations agree. Burst
+updates coalesce to the last stable state. History is capped (default 10
+entries) and messages are truncated (default 240 characters). Pause and resume
+controls stop or restart live announcements without clearing the history.
+
+### Reproducible example
+
+```ts
+import { SettlementTransitionModel } from "./src/lib/settlementTransitions";
+
+const model = new SettlementTransitionModel();
+const base = {
+  network: "Test SDF Network ; September 2015",
+  roundId: "42",
+  bidderCount: 2,
+  revealedCount: 0,
+  winner: null,
+  winningValue: null,
+};
+
+model.observe({ ...base, phase: "Open" });
+// Round #42 on Test SDF Network ; September 2015: Open. 0/2 bids revealed.
+
+model.observe({ ...base, phase: "Open" });
+// null (duplicate refresh)
+
+const revealing = { ...base, phase: "Revealing", revealedCount: 1 } as const;
+model.observe(revealing); // null (unconfirmed)
+model.observe(revealing);
+// Round #42 on Test SDF Network ; September 2015 changed from Open to Revealing. 1/2 bids revealed.
+
+const nextRound = { ...base, roundId: "43", phase: "Open" } as const;
+model.observe(nextRound);
+// Round changed to #43 on Test SDF Network ; September 2015: Open. 0/2 bids revealed.
+```
+
+Expected history after these calls: three entries, in newest-first order.
+
+Tests: `pnpm --filter @sub-rosa/web test` covers initial load, duplicate
+snapshots, burst updates, round changes, pause/resume, bounded history, and the
+absence of hidden bidder fields. The web package typecheck is
+`pnpm --filter @sub-rosa/web typecheck`.
 
 ## Dashboard bidder directory
 

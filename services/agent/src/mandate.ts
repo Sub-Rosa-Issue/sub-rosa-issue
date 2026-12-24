@@ -499,6 +499,124 @@ export function assertBidWithinMandate(
   }
 }
 
+/**
+ * Diagnostic codes for {@link previewBiddingSchedule}. More than one may
+ * apply; callers should treat any non-empty list as "do not run this
+ * rehearsal" regardless of `fits`.
+ */
+export type ScheduleDiagnosticCode =
+  | "INVALID_DURATION"
+  | "MANDATE_NOT_YET_VALID"
+  | "MANDATE_EXPIRED"
+  | "INSUFFICIENT_TIME";
+
+export type ScheduleStageName = "appraisal" | "commitPrep";
+
+export interface ScheduleStagePreview {
+  stage: ScheduleStageName;
+  /** Estimated duration of this stage, in seconds. */
+  estimatedSeconds: number;
+  /** Wall-clock time (unix seconds) this stage is estimated to finish at. */
+  estimatedEndSeconds: number;
+  /** Earliest binding deadline this stage is measured against. */
+  deadline: number;
+  /** `deadline - estimatedEndSeconds`; negative means the stage overruns it. */
+  slackSeconds: number;
+}
+
+export interface SchedulePreviewInput {
+  mandate: SessionMandate;
+  /** Wall-clock time (unix seconds) the rehearsal is evaluated from. */
+  nowSeconds: number;
+  /** Estimated time to pay for and receive an appraisal, in seconds. */
+  estimatedAppraisalSeconds: number;
+  /** Estimated time to seal and submit the commit once appraised, in seconds. */
+  estimatedCommitPrepSeconds: number;
+}
+
+export interface SchedulePreview {
+  nowSeconds: number;
+  /** The tighter of the mandate's two binding deadlines (commitDeadline <= expiresAt). */
+  earliestDeadline: number;
+  earliestDeadlineField: "commitDeadline" | "expiresAt";
+  stages: ScheduleStagePreview[];
+  diagnostics: ScheduleDiagnosticCode[];
+  /** True only when every stage has non-negative slack and no diagnostic fired. */
+  fits: boolean;
+}
+
+function isValidDurationSeconds(value: number): boolean {
+  return Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * Pure preview of whether a planned bidding session (appraisal, then commit
+ * preparation) fits inside what remains of a mandate's window. Estimates
+ * only — this never touches the network and never performs the actual
+ * mandate/appraisal/commit permission checks those call sites still run.
+ */
+export function previewBiddingSchedule(input: SchedulePreviewInput): SchedulePreview {
+  const { mandate, nowSeconds } = input;
+  const diagnostics: ScheduleDiagnosticCode[] = [];
+
+  const earliestDeadline = Math.min(mandate.commitDeadline, mandate.expiresAt);
+  const earliestDeadlineField: "commitDeadline" | "expiresAt" =
+    mandate.commitDeadline <= mandate.expiresAt ? "commitDeadline" : "expiresAt";
+
+  if (
+    !isValidDurationSeconds(input.estimatedAppraisalSeconds) ||
+    !isValidDurationSeconds(input.estimatedCommitPrepSeconds) ||
+    !Number.isFinite(nowSeconds)
+  ) {
+    diagnostics.push("INVALID_DURATION");
+    return {
+      nowSeconds,
+      earliestDeadline,
+      earliestDeadlineField,
+      stages: [],
+      diagnostics,
+      fits: false,
+    };
+  }
+
+  if (nowSeconds < mandate.issuedAt) {
+    diagnostics.push("MANDATE_NOT_YET_VALID");
+  }
+  if (nowSeconds > mandate.expiresAt) {
+    diagnostics.push("MANDATE_EXPIRED");
+  }
+
+  let cursor = nowSeconds;
+  const stages: ScheduleStagePreview[] = [];
+  const stageDurations: Array<[ScheduleStageName, number]> = [
+    ["appraisal", input.estimatedAppraisalSeconds],
+    ["commitPrep", input.estimatedCommitPrepSeconds],
+  ];
+  for (const [stage, estimatedSeconds] of stageDurations) {
+    cursor += estimatedSeconds;
+    stages.push({
+      stage,
+      estimatedSeconds,
+      estimatedEndSeconds: cursor,
+      deadline: earliestDeadline,
+      slackSeconds: earliestDeadline - cursor,
+    });
+  }
+
+  if (stages.some((s) => s.slackSeconds < 0)) {
+    diagnostics.push("INSUFFICIENT_TIME");
+  }
+
+  return {
+    nowSeconds,
+    earliestDeadline,
+    earliestDeadlineField,
+    stages,
+    diagnostics,
+    fits: diagnostics.length === 0,
+  };
+}
+
 /** Size bid + escrow from a paid appraisal, clamped to the mandate. */
 export function bidFromAppraisal(
   suggestedMaxBidUsdc: number,

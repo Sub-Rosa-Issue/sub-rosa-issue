@@ -1,7 +1,14 @@
 // Copyright (c) 2026 Sub Rosa contributors
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+
 import { shortAddr, usdc } from "../../lib/format";
-import type { DashboardData } from "../../dashboard/types";
+import {
+  filterBidders,
+  roundIdentityOf,
+  type BidderMilestone,
+  type BidderParticipationChange,
+  type BidderParticipationChanges,
+} from "../../dashboard/bidder-changes";
 import {
   filterBidderDirectory,
   moveBidderSelection,
@@ -9,6 +16,14 @@ import {
   projectBidderDirectory,
   selectedBidderForRound,
 } from "../../dashboard/bidder-directory";
+import type { DashboardData } from "../../dashboard/types";
+import { useBidderChanges } from "../../hooks/useBidderChanges";
+
+const MILESTONE_LABELS: Record<BidderMilestone, string> = {
+  committed: "Committed",
+  revealed: "Revealed",
+  settled: "Settled",
+};
 
 function BidderStatusIndicator({
   committed,
@@ -30,7 +45,79 @@ function BidderStatusIndicator({
   return <span className="dashboard-bidder-status neutral">Pending</span>;
 }
 
-export function BidderProgressCard({ data }: { data: DashboardData }) {
+function BidderChangeBadges({ change }: { change: BidderParticipationChange }) {
+  return (
+    <div className="dashboard-bidder-change-badges">
+      {change.isNew && (
+        <span className="dashboard-bidder-change-badge new">New bidder</span>
+      )}
+      {change.milestones.map((milestone) => (
+        <span
+          key={milestone}
+          className={`dashboard-bidder-change-badge ${milestone}`}
+        >
+          + {MILESTONE_LABELS[milestone]}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ChangeSummary({
+  changes,
+  changedOnly,
+  onToggle,
+}: {
+  changes: BidderParticipationChanges;
+  changedOnly: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="dashboard-bidder-changes">
+      <span className="dashboard-bidder-changes-label">Since last refresh</span>
+      <span className="dashboard-bidder-change-count committed">
+        Committed +{changes.counts.committed}
+      </span>
+      <span className="dashboard-bidder-change-count revealed">
+        Revealed +{changes.counts.revealed}
+      </span>
+      <span className="dashboard-bidder-change-count settled">
+        Settled +{changes.counts.settled}
+      </span>
+      <button
+        type="button"
+        className="dashboard-bidder-filter"
+        aria-pressed={changedOnly}
+        disabled={changes.changedBidders === 0}
+        onClick={onToggle}
+      >
+        Changed only ({changes.changedBidders})
+      </button>
+    </div>
+  );
+}
+
+export function BidderProgressCardView({
+  data,
+  changes,
+}: {
+  data: DashboardData;
+  changes: BidderParticipationChanges | null;
+}) {
+  const [changedOnly, setChangedOnly] = useState(false);
+  const identity = roundIdentityOf(data);
+
+  useEffect(() => {
+    setChangedOnly(false);
+  }, [identity.network, identity.contractId, identity.roundId]);
+
+  // Never hide every row when a refresh reports no changes: the filter only
+  // applies while the current comparison actually has changed bidders.
+  const changedOnlyActive = changedOnly && (changes?.changedBidders ?? 0) > 0;
+  const changeByAddress = new Map(
+    changes?.changes.map((change) => [change.address, change]) ?? [],
+  );
+
   const entries = projectBidderDirectory(data);
   const [controls, setControls] = useState({
     roundId: data.meta.roundId,
@@ -49,9 +136,16 @@ export function BidderProgressCard({ data }: { data: DashboardData }) {
       : { roundId: data.meta.roundId, query: "", page: 0 };
   const selectedAddress =
     selectedBidderForRound(data.meta.roundId, selection, entries);
-  const filtered = filterBidderDirectory(entries, currentControls.query);
+  const filtered = filterBidderDirectory(
+    filterBidders(entries, changes, changedOnlyActive),
+    currentControls.query,
+  );
   const page = paginateBidderDirectory(filtered, currentControls.page);
   const { entries: bidders } = page;
+  // Without a selection on this page, Tab lands on the first visible row.
+  const tabStop = bidders.some((bidder) => bidder.address === selectedAddress)
+    ? selectedAddress
+    : bidders[0]?.address;
 
   useEffect(() => {
     if (
@@ -135,6 +229,14 @@ export function BidderProgressCard({ data }: { data: DashboardData }) {
           </div>
         </div>
 
+        {changes && (
+          <ChangeSummary
+            changes={changes}
+            changedOnly={changedOnlyActive}
+            onToggle={() => setChangedOnly((value) => !value)}
+          />
+        )}
+
         {entries.length > 0 && (
           <div className="dashboard-bidder-directory-controls">
             <label htmlFor="dashboard-bidder-search">Search bidders</label>
@@ -177,56 +279,60 @@ export function BidderProgressCard({ data }: { data: DashboardData }) {
                 </tr>
               </thead>
               <tbody>
-                {bidders.map((bidder) => (
-                  <tr
-                    key={bidder.address}
-                    className={[
-                      winnerVisible && data.round.winner === bidder.address
-                        ? "winner-row"
-                        : "",
-                      selectedAddress === bidder.address ? "selected-row" : "",
-                    ].filter(Boolean).join(" ")}
-                  >
-                    <td>
-                      <button
-                        ref={(element) => {
-                          if (element) rowButtons.current.set(bidder.address, element);
-                          else rowButtons.current.delete(bidder.address);
-                        }}
-                        type="button"
-                        className="dashboard-bidder-select"
-                        aria-label={`Select bidder ${bidder.label ?? shortAddr(bidder.address, 6)}`}
-                        aria-pressed={selectedAddress === bidder.address}
-                        tabIndex={selectedAddress === bidder.address ? 0 : -1}
-                        onClick={() => choose(bidder.address)}
-                        onKeyDown={(event) => handleSelectionKey(event, bidder.address)}
-                      >
-                        <span className="dashboard-bidder-cell">
-                          {bidder.label && (
-                            <span className="dashboard-bidder-label">{bidder.label}</span>
-                          )}
-                          <code className="dashboard-bidder-address">
-                            {shortAddr(bidder.address, 6)}
-                          </code>
-                        </span>
-                      </button>
-                    </td>
-                    <td className="dashboard-numeric-cell">
-                      {usdc(bidder.escrowUsdc)} USDC
-                    </td>
-                    <td className="dashboard-numeric-cell">
-                      {bidder.bidUsdc !== null ? `${usdc(bidder.bidUsdc)} USDC` : "—"}
-                    </td>
-                    <td>
-                      <BidderStatusIndicator
-                        committed={bidder.committed}
-                        revealed={bidder.revealed}
-                        valid={bidder.valid}
-                        settled={bidder.settled}
-                      />
-                    </td>
-                  </tr>
-                ))}
+                {bidders.map((bidder) => {
+                  const change = changeByAddress.get(bidder.address);
+                  const rowClasses = [
+                    winnerVisible && data.round.winner === bidder.address ? "winner-row" : "",
+                    change ? "bidder-changed" : "",
+                    selectedAddress === bidder.address ? "selected-row" : "",
+                  ].filter(Boolean).join(" ");
+
+                  return (
+                    <tr key={bidder.address} className={rowClasses}>
+                      <td>
+                        <button
+                          ref={(element) => {
+                            if (element) rowButtons.current.set(bidder.address, element);
+                            else rowButtons.current.delete(bidder.address);
+                          }}
+                          type="button"
+                          className="dashboard-bidder-select"
+                          aria-label={`Select bidder ${bidder.label ?? shortAddr(bidder.address, 6)}`}
+                          aria-pressed={selectedAddress === bidder.address}
+                          tabIndex={tabStop === bidder.address ? 0 : -1}
+                          onClick={() => choose(bidder.address)}
+                          onKeyDown={(event) => handleSelectionKey(event, bidder.address)}
+                        >
+                          <span className="dashboard-bidder-cell">
+                            {bidder.label && (
+                              <span className="dashboard-bidder-label">{bidder.label}</span>
+                            )}
+                            <code className="dashboard-bidder-address">
+                              {shortAddr(bidder.address, 6)}
+                            </code>
+                          </span>
+                        </button>
+                      </td>
+                      <td className="dashboard-numeric-cell">
+                        {usdc(bidder.escrowUsdc)} USDC
+                      </td>
+                      <td className="dashboard-numeric-cell">
+                        {bidder.revealed && bidder.bidUsdc !== null
+                          ? `${usdc(bidder.bidUsdc)} USDC`
+                          : "—"}
+                      </td>
+                      <td>
+                        <BidderStatusIndicator
+                          committed={bidder.committed}
+                          revealed={bidder.revealed}
+                          valid={bidder.valid}
+                          settled={bidder.settled}
+                        />
+                        {change && <BidderChangeBadges change={change} />}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -272,4 +378,9 @@ export function BidderProgressCard({ data }: { data: DashboardData }) {
       </div>
     </section>
   );
+}
+
+export function BidderProgressCard({ data }: { data: DashboardData }) {
+  const changes = useBidderChanges(data);
+  return <BidderProgressCardView data={data} changes={changes} />;
 }
