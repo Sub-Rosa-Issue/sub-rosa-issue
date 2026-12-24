@@ -29,7 +29,7 @@ import {
 } from "@sub-rosa/round-bindings/event-snapshot";
 import { toHex } from "@sub-rosa/tlock";
 import type { SealedBid } from "@sub-rosa/tlock";
-import type { RoundReceipt } from "./receipt.js";
+import type { RoundReceipt, RoundReceiptEvent } from "./receipt.js";
 import { assertSealedBid } from "./encrypted-blob.js";
 import type { SealedBidBinding } from "./encrypted-blob.js";
 import { networkFingerprint } from "./receipt.js";
@@ -51,6 +51,7 @@ import {
 } from "./conservation.js";
 import {
   SubRosaClientConfigError,
+  SubRosaPaginationError,
   SubRosaEscrowConservationError,
   SubRosaMissingReturnValueError,
   SubRosaNetworkMismatchError,
@@ -129,25 +130,11 @@ export interface SubRosaClientConfig {
    * @internal Testing hook: inject a mock Soroban RPC server for simulation.
    */
   _server?: rpc.Server;
+  /** Optional passkey session to bind commits and client operations to. */
+  session?: PasskeySessionBinding;
 }
 
 export type ClearingRuleTag = ClearingRule["tag"];
-
-/**
- * The contract's `RoundAssetConfig` (contracts/round/src/types.rs).
- *
- * Declared here rather than imported because the generated bindings in this
- * tree predate the `asset_config` argument on `create_round`; the shape mirrors
- * the Rust struct exactly. Once the bindings are regenerated this type and the
- * accompanying cast at the call site can both be dropped.
- */
-interface RoundAssetConfig {
-  asset_type: string;
-  contract_id: string;
-  code: string;
-  decimals: number;
-  issuer: string;
-}
 
 export interface CreateRoundParams {
   /** sha256 (or any opaque 32-byte ref) of the off-chain item description. */
@@ -176,6 +163,10 @@ export interface CommitParams {
   escrow: bigint;
   /** Bidder address. Default: the configured signer's public key. */
   bidder?: string;
+  /** Optional passkey session to bind this commit to. */
+  session?: PasskeySessionBinding;
+  /** Value, nonce, and Drand round the seal was produced from. */
+  binding?: SealedBidBinding;
   /**
    * Drand round the seal was encrypted to. Must equal the round's stored
    * `reveal_round` — the contract rejects mismatched seals before locking
@@ -248,7 +239,7 @@ export class SubRosaClient {
       rpcTimeoutMs = resolveRequestTimeoutMs(config.rpcTimeoutMs);
     } catch (error) {
       throw new SubRosaClientConfigError(
-        `rpcTimeoutMs: ${error instanceof Error ? error.message : String(error)}`,
+        `rpcTimeoutMs: ${normalizeError(error).message}`,
       );
     }
 
@@ -513,6 +504,14 @@ export class SubRosaClient {
   }
 
   async commit(params: CommitParams): Promise<void> {
+    const session = params.session ?? this.#session;
+    if (session) {
+      validatePasskeySession(session, {
+        contractId: this.contractId,
+        networkPassphrase: this.networkPassphrase,
+        account: params.bidder ?? this.#source,
+      });
+    }
     // Gate the seal before submitting. Size/encoding defects surface here
     // instead of as an on-chain PayloadTooLarge revert, and — when the caller
     // passes the value/nonce/round it sealed from — a blob whose commitment

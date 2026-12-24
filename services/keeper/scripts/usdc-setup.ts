@@ -1,6 +1,6 @@
 import { normalizeError } from "@sub-rosa/logging/errors";
 import { createLogger } from '@sub-rosa/logging';
-import { assertUsdcSetupGuard } from '@sub-rosa/sdk/asset-config';
+import { assertUsdcSetupGuard } from '@sub-rosa/sdk';
 const diagnostics = createLogger("services.keeper.scripts.usdc-setup");
 // USDC asset provisioning (classic operations via Horizon).
 //
@@ -47,7 +47,7 @@ async function main() {
   const bidder1Kp = Keypair.fromSecret(reqEnv("BIDDER1_SECRET"));
   const bidder2Kp = Keypair.fromSecret(reqEnv("BIDDER2_SECRET"));
 
-  const server = new Horizon.Server(NORIZON_URL);
+  const server = new Horizon.Server(HORIZON_URL);
   const asset = new Asset(ASSET_CODE, issuerKp.publicKey());
 
   async function submit(sourceKp: Keypair, op: xdr.Operation) {

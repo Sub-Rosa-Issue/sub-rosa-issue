@@ -15,12 +15,20 @@ import { configuredNetworkPassphrase, publicEnv } from "./config";
 
 const env = publicEnv();
 
+/** Public Vite env used by the demo action gate. */
+export const PUBLIC_ENV: Record<string, string | undefined> = env;
+
 export const LOGO_SRC = "/sub-rosa-logo.png";
 export const RPC_URL = env.VITE_RPC_URL ?? "https://soroban-testnet.stellar.org";
 export const NETWORK = configuredNetworkPassphrase(env);
 export const CONTRACT_ID = env.VITE_CONTRACT_ID;
 export const ESCROW_TOKEN_LABEL = env.VITE_ESCROW_TOKEN_LABEL ?? "token";
 export const DEFAULT_ROUND_ID = env.VITE_ROUND_ID ? BigInt(env.VITE_ROUND_ID) : null;
+
+/** Identity of the configured SDK contract client, for the demo action gate. */
+export const SDK_CLIENT_IDENTITY = CONTRACT_ID
+  ? { contractId: CONTRACT_ID, networkPassphrase: NETWORK }
+  : null;
 
 /** Seconds between commit deadline and Drand round R (the “Wait for Drand R” UI phase). */
 export const LIVE_COMMIT_CLOSE_BEFORE_REVEAL_SECONDS = 10;

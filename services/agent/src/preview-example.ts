@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Sub Rosa contributors
+import { createLogger } from "@sub-rosa/logging";
 import { previewMandateScenarios, type SessionMandate } from "./index.js";
+
+const diagnostics = createLogger("agent.preview-example");
 
 const mandate: SessionMandate = {
   version: 1,
@@ -30,6 +33,9 @@ const preview = previewMandateScenarios({
   ],
 });
 
-console.log(JSON.stringify(preview, (_key, value) =>
-  typeof value === "bigint" ? value.toString() : value,
-  2));
+diagnostics.info(
+  "mandate-preview",
+  JSON.stringify(preview, (_key, value) =>
+    typeof value === "bigint" ? value.toString() : value,
+    2),
+);

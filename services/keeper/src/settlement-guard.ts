@@ -440,12 +440,16 @@ export async function readSettlementView(
   let total = round.bidders?.length ?? 0;
   const index: string[] = [];
   try {
-    let cursor = 0;
+    let cursor: Uint8Array | undefined;
+    const seenCursors = new Set<string>();
     for (;;) {
       const page = await reader.getBiddersPage(roundId, cursor, BIDDER_PAGE_SIZE);
       total = page.total;
       for (const bidder of page.data) index.push(bidder);
-      if (page.next_cursor === 0 || index.length >= total) break;
+      if (!page.has_more || page.next_cursor == null) break;
+      const key = Buffer.from(page.next_cursor).toString("hex");
+      if (seenCursors.has(key)) break;
+      seenCursors.add(key);
       cursor = page.next_cursor;
     }
   } catch {

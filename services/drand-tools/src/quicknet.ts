@@ -153,9 +153,9 @@ function assertDrandJsonResponse(response: Response): void {
 
 export async function getChainInfo(
   fetchImpl?: FetchImpl,
-  config: DrandConfig = loadDrandConfig(),
+  config?: DrandConfig,
 ): Promise<ChainInfo> {
-  const { apiUrl, expectedChainHash } = checkedDrandConfig(config);
+  const { apiUrl, expectedChainHash } = checkedDrandConfig(config ?? loadDrandConfig());
   const res = await fetchDrand(`${apiUrl}/${expectedChainHash}/info`, "chain-info", fetchImpl);
   if (!res.ok) throw new Error(`info HTTP ${res.status}`);
   assertDrandJsonResponse(res);
@@ -169,9 +169,9 @@ export async function getChainInfo(
 export async function getBeacon(
   round: number | "latest",
   fetchImpl?: FetchImpl,
-  config: DrandConfig = loadDrandConfig(),
+  config?: DrandConfig,
 ): Promise<Beacon> {
-  const checked = checkedDrandConfig(config);
+  const checked = checkedDrandConfig(config ?? loadDrandConfig());
   await getChainInfo(fetchImpl, checked);
   const res = await fetchDrand(
     `${checked.apiUrl}/${checked.expectedChainHash}/public/${round}`,

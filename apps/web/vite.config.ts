@@ -31,6 +31,7 @@ export default defineConfig(({ command, mode }) => ({
   resolve: {
     alias: {
       buffer: require.resolve("buffer/"),
+      "process/browser": require.resolve("process/browser"),
       crypto: require.resolve("crypto-browserify"),
       stream: require.resolve("stream-browserify"),
       events: require.resolve("events/"),

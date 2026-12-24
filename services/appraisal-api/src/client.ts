@@ -115,7 +115,7 @@ export class AppraisalQuoteRefusalError extends X402PaymentError {
 }
 
 /** Typed error raised when a 402 challenge does not match the client's own request. */
-export class QuoteMismatchError extends Error {
+export class QuoteMismatchError extends X402PaymentError {
   readonly name = "QuoteMismatchError";
   readonly reason: QuoteMismatchReason;
   readonly status?: number;
@@ -137,7 +137,7 @@ export type QuoteMismatchReason =
 function quoteMismatchMessage(reason: QuoteMismatchReason): string {
   switch (reason) {
     case "empty-challenge":
-      return "x402 challenge contained no payable quote";
+      return "x402 payment challenge contained no payable quote (402)";
     case "expired":
       return "x402 challenge expired before payment";
     case "asset-mismatch":
@@ -255,6 +255,53 @@ function quoteExpiry(entry: Record<string, unknown>): number | undefined {
   for (const key of ["expiresAt", "expires_at", "expiration", "expires"] as const) {
     const normalized = normalizeExpiry(entry[key]);
     if (normalized !== undefined) return normalized;
+  }
+  return undefined;
+}
+
+
+/**
+ * Sanity-check a 402 challenge when the caller supplied no explicit quote:
+ * the offer must carry a payable amount within the appraisal service's
+ * default price cap and must not already be expired.
+ */
+const DEFAULT_MAX_QUOTE_STROOPS = 1_000_000n;
+
+function assertChallengeIsSane(
+  paymentRequired: PaymentRequired,
+  status?: number,
+): void {
+  const entry = firstQuote(paymentRequired);
+  if (!entry) {
+    throw new QuoteMismatchError("empty-challenge", status);
+  }
+  let amount: bigint;
+  try {
+    amount = paymentRequiredAmountToStroops(quoteAmountRaw(entry));
+  } catch {
+    throw new QuoteMismatchError("amount-mismatch", status);
+  }
+  if (amount <= 0n || amount > DEFAULT_MAX_QUOTE_STROOPS) {
+    throw new QuoteMismatchError("amount-mismatch", status);
+  }
+  const timeout = entry.maxTimeoutSeconds;
+  if (typeof timeout === "number" && (!Number.isFinite(timeout) || timeout <= 0)) {
+    throw new QuoteMismatchError("expired", status);
+  }
+  const now = systemClock.nowSeconds();
+  const extra = entry.extra as Record<string, unknown> | null | undefined;
+  const extraExpires = extra && typeof extra.expiresAt === "number"
+    ? (extra.expiresAt as number)
+    : undefined;
+  if (extraExpires !== undefined && extraExpires <= now) {
+    throw new QuoteMismatchError("expired", status);
+  }
+}
+
+function quoteAmountRaw(entry: Record<string, unknown>): unknown {
+  for (const key of ["amount", "maxAmountRequired", "max_amount_required", "price", "value"] as const) {
+    const v = entry[key];
+    if (v !== undefined && v !== null) return v;
   }
   return undefined;
 }
@@ -544,10 +591,11 @@ export function createPaidFetch(config: PaidClientConfig) {
 
     // Bind the payment to the quote this call requested. A changed asset,
     // amount, destination, or expiry must not be paid.
-    if (!options.expectedQuote) {
-      throw new QuoteMismatchError("empty-challenge", first.status);
+    if (options.expectedQuote) {
+      assertChallengeMatchesQuote(paymentRequired, options.expectedQuote, options.nowSeconds);
+    } else if (!config.expectedQuote) {
+      assertChallengeIsSane(paymentRequired, first.status);
     }
-    assertChallengeMatchesQuote(paymentRequired, options.expectedQuote, options.nowSeconds);
 
     // Bind the quote to the mandate before any Stellar transfer.
     if (config.expectedQuote) {

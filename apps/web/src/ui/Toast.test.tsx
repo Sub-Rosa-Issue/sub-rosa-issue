@@ -13,7 +13,7 @@ class FakeElement {
   constructor(public id = "", public parent: FakeElement | null = null) {}
   focus() {
     this.focused += 1;
-    (globalThis.document as FakeDocument).activeElement = this;
+    (globalThis.document as unknown as FakeDocument).activeElement = this;
   }
   contains(node: unknown): boolean {
     if (node === this) return true;
@@ -34,6 +34,14 @@ class FakeDocument {
     if (el.id) this.elements.set(el.id, el);
   }
 }
+
+const fakeScheduler = {
+  setTimeout: () => 1,
+  clearTimeout: () => undefined,
+  setInterval: () => 0,
+  clearInterval: () => undefined,
+};
+let importCounter = 0;
 
 const originalDocument = globalThis.document;
 const originalHTMLElement = globalThis.HTMLElement;
@@ -65,7 +73,7 @@ test("keyboard close restores focus to the trigger that opened the toast", async
   trigger.focus();
 
   mock.module(new URL("../lib/time.tsx", import.meta.url).href, {
-    namedExports: { useTime: () => ({ scheduler: { setTimeout: () => 1, clearTimeout() {}, setInterval() { return 0; }, clearInterval() {} } }) },
+    namedExports: { useTime: () => ({ scheduler: fakeScheduler }) },
   });
   mock.module("framer-motion", {
     namedExports: {
@@ -74,7 +82,7 @@ test("keyboard close restores focus to the trigger that opened the toast", async
       useReducedMotion: () => false,
     },
   });
-  const { ToastProvider, useToast } = await import(`./Toast.tsx?keyboard=${Date.now()}`);
+  const { ToastProvider, useToast } = await import(`./Toast.tsx?keyboard=${++importCounter}`);
 
   let api!: { push: (tone: any, title: string) => string };
   function Harness() { api = useToast(); return null; }
@@ -102,7 +110,7 @@ test("Escape dismisses a toast when focus is inside it and restores trigger focu
   const trigger = new FakeElement("trigger", body);
   body.append(trigger); doc.register(trigger); trigger.focus();
   mock.module(new URL("../lib/time.tsx", import.meta.url).href, {
-    namedExports: { useTime: () => ({ scheduler: { setTimeout: () => 1, clearTimeout() {}, setInterval() { return 0; }, clearInterval() {} } }) },
+    namedExports: { useTime: () => ({ scheduler: fakeScheduler }) },
   });
   mock.module("framer-motion", {
     namedExports: {
@@ -111,7 +119,7 @@ test("Escape dismisses a toast when focus is inside it and restores trigger focu
       useReducedMotion: () => false,
     },
   });
-  const { ToastProvider, useToast } = await import(`./Toast.tsx?escape=${Date.now()}`);
+  const { ToastProvider, useToast } = await import(`./Toast.tsx?escape=${++importCounter}`);
   let api!: { push: (tone: any, title: string) => string };
   function Harness() { api = useToast(); return null; }
   let renderer!: ReactTestRenderer;
@@ -139,7 +147,7 @@ test("programmatic dismiss does not steal focus when user moved elsewhere", asyn
   const elsewhere = new FakeElement("elsewhere", body);
   body.append(trigger); body.append(elsewhere); doc.register(trigger); doc.register(elsewhere); trigger.focus();
   mock.module(new URL("../lib/time.tsx", import.meta.url).href, {
-    namedExports: { useTime: () => ({ scheduler: { setTimeout: () => 1, clearTimeout() {}, setInterval() { return 0; }, clearInterval() {} } }) },
+    namedExports: { useTime: () => ({ scheduler: fakeScheduler }) },
   });
   mock.module("framer-motion", {
     namedExports: {
@@ -148,7 +156,7 @@ test("programmatic dismiss does not steal focus when user moved elsewhere", asyn
       useReducedMotion: () => false,
     },
   });
-  const { ToastProvider, useToast } = await import(`./Toast.tsx?programmatic=${Date.now()}`);
+  const { ToastProvider, useToast } = await import(`./Toast.tsx?programmatic=${++importCounter}`);
   let api!: { push: (tone: any, title: string) => string; dismiss: (id: string) => void };
   function Harness() { api = useToast(); return null; }
   let renderer!: ReactTestRenderer;

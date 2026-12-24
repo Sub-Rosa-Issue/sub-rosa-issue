@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Sub Rosa contributors
 import type { RoundStatus as DashboardRoundStatus } from "../dashboard/types";
-import type { RoundStatus as SdkRoundStatus } from "@sub-rosa/sdk";
+import type { RoundPhase, RoundStatus as SdkRoundStatus } from "@sub-rosa/sdk";
 
 // Re-export the shared phase vocabulary so the UI cannot invent a fourth phase
 // name that drifts from `packages/sdk/src/round-status.ts`.
-export { ROUND_PHASE_LABELS, roundPhaseLabel };
+export { ROUND_PHASE_LABELS, roundPhaseLabel } from "@sub-rosa/sdk";
 export type { RoundPhase };
 
 export interface ClassifyRoundPhaseInput {
@@ -13,13 +13,31 @@ export interface ClassifyRoundPhaseInput {
 }
 
 /** Status tags the shared phase helper accepts; anything else is sealed. */
-const KNOWN_ROUND_STATUSES: readonly RoundStatus[] = [
+const KNOWN_ROUND_STATUSES: readonly DashboardRoundStatus[] = [
   "Open",
   "Revealing",
   "Cleared",
   "Settled",
   "Voided",
 ];
+
+/** True once the shared phase helper says bid values are public. */
+export function isRevealPhase(phase: RoundPhase): boolean {
+  return phase !== "Open";
+}
+
+/**
+ * Normalize an on-chain or recorded status tag into a `RoundStatus` the shared
+ * phase helper accepts. Unknown tags classify conservatively as "Open" so a
+ * sealed value can never be formatted from an unrecognized status.
+ */
+export function roundStatusFromTag(
+  tag: string | null | undefined,
+): DashboardRoundStatus {
+  return (KNOWN_ROUND_STATUSES as readonly string[]).includes(tag ?? "")
+    ? (tag as DashboardRoundStatus)
+    : "Open";
+}
 
 export function classifyRoundPhase({
   status,

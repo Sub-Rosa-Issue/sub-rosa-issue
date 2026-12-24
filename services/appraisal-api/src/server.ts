@@ -267,7 +267,7 @@ export async function buildAppraisalServer(
       // before the body is read and before any payment offer is built.
       if (method === "POST" && url.pathname === "/appraise") {
         if (!isAppraisalJsonContentType(req.headers["content-type"])) {
-          send(res, 415, { "accept-post": APPRAISAL_MEDIA_TYPE }, appraisalUnsupportedMediaTypeBody());
+          send(res, 415, { "accept-post": APPRAISAL_MEDIA_TYPE }, appraisalUnsupportedMediaTypeBody(), requestId);
           res.on("finish", () => req.destroy());
           return;
         }

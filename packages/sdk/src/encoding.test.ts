@@ -45,16 +45,18 @@ test("commit args encode and round-trip exactly", () => {
     ciphertext: Buffer.from(ciphertext),
     escrow: 700n,
     auditor_blob: Buffer.from(auditorBlob),
+    seal_round: 9n,
   });
 
-  assert.equal(args.length, 6);
-  const [roundId, b, cm, ct, escrow, ab] = args.map((a) => scValToNative(a));
+  assert.equal(args.length, 7);
+  const [roundId, b, cm, ct, escrow, ab, sealRound] = args.map((a) => scValToNative(a));
   assert.equal(roundId, 1n);
   assert.equal(b, bidder);
   assert.deepEqual(new Uint8Array(cm), cmt);
   assert.deepEqual(new Uint8Array(ct), ciphertext);
   assert.equal(escrow, 700n);
   assert.deepEqual(new Uint8Array(ab), auditorBlob);
+  assert.equal(sealRound, 9n);
 });
 
 test("create_round encodes Address, u64, BytesN<32>, Bytes and the enum", () => {
@@ -140,6 +142,7 @@ test("commit rejects a wrong-width commitment (BytesN<32>)", () => {
       ciphertext: Buffer.from("x"),
       escrow: 1n,
       auditor_blob: Buffer.alloc(0),
+      seal_round: 9n,
     }),
   );
 });
@@ -164,6 +167,7 @@ test("a tlock SealedBid encodes byte-for-byte into commit", () => {
     ciphertext: Buffer.from(sealed.ciphertext),
     escrow: value,
     auditor_blob: Buffer.from(sealed.auditorBlob),
+    seal_round: 9n,
   });
 
   // The H the contract will hash-check is exactly the H tlock produced.
