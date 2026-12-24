@@ -348,3 +348,236 @@ export async function checkHealth(
     checkedAt: clock.toISOString(),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Deadline forecast
+// ---------------------------------------------------------------------------
+
+export type DeadlineKind = "commit" | "reveal" | "void";
+
+export type DeadlineUrgency = "overdue" | "imminent" | "soon" | "upcoming";
+
+export type DeadlineGroupKey = DeadlineUrgency | "unavailable";
+
+/** Default look-ahead window for the read-only deadline forecast. */
+export const DEFAULT_DEADLINE_LOOKAHEAD_SECONDS = 24 * 60 * 60;
+
+/** A deadline this close is grouped as `imminent`. */
+export const DEADLINE_IMMINENT_SECONDS = 15 * 60;
+
+/** A deadline this close is grouped as `soon`. */
+export const DEADLINE_SOON_SECONDS = 60 * 60;
+
+const DEADLINE_KINDS: readonly DeadlineKind[] = ["commit", "reveal", "void"];
+
+const DEADLINE_KIND_ORDER: Record<DeadlineKind, number> = {
+  commit: 0,
+  reveal: 1,
+  void: 2,
+};
+
+export interface DeadlineEntry {
+  roundId: string;
+  kind: DeadlineKind;
+  /** Unix seconds, or null when the status snapshot has no deadline. */
+  deadline: number | null;
+  status: RoundStatus;
+}
+
+export interface DeadlineForecastGroups {
+  overdue: DeadlineEntry[];
+  imminent: DeadlineEntry[];
+  soon: DeadlineEntry[];
+  upcoming: DeadlineEntry[];
+  /** Deadlines the status snapshot could not provide. */
+  unavailable: DeadlineEntry[];
+}
+
+export interface DeadlineForecast {
+  /** Unix seconds the forecast was evaluated at. */
+  now: number;
+  lookaheadSeconds: number;
+  /** Last unix second included by the look-ahead window. */
+  horizon: number;
+  groups: DeadlineForecastGroups;
+  counts: Record<DeadlineGroupKey, number>;
+  excluded: {
+    /** Settled and Voided rounds, which never schedule more deadlines. */
+    terminal: number;
+    /** Deadlines later than the look-ahead window. */
+    beyondHorizon: number;
+  };
+}
+
+export interface DeadlineForecastOptions {
+  lookaheadSeconds?: number;
+  /** Override the snapshot's `now`; used by deterministic tests. */
+  nowSeconds?: number;
+}
+
+/** Exact round-id comparison: numeric, not lexicographic (`9` before `10`). */
+export function compareRoundIdsExact(a: string, b: string): number {
+  try {
+    const left = BigInt(a);
+    const right = BigInt(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  } catch {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+}
+
+function deadlineFor(round: RoundStatusView, kind: DeadlineKind): number | null {
+  switch (kind) {
+    case "commit":
+      return round.commitDeadline;
+    case "reveal":
+      return round.revealDeadline;
+    case "void":
+      return round.voidableAfter;
+  }
+}
+
+/** Phases that are already complete leave nothing to forecast. */
+function isDeadlineApplicable(status: RoundStatus, kind: DeadlineKind): boolean {
+  if (kind === "commit") return status === "Open" || status === "Unknown";
+  if (kind === "reveal") return status !== "Cleared";
+  return true;
+}
+
+function classifyUrgency(deadline: number, now: number): DeadlineUrgency {
+  if (deadline < now) return "overdue";
+  if (deadline <= now + DEADLINE_IMMINENT_SECONDS) return "imminent";
+  if (deadline <= now + DEADLINE_SOON_SECONDS) return "soon";
+  return "upcoming";
+}
+
+function compareDeadlineEntries(a: DeadlineEntry, b: DeadlineEntry): number {
+  if (a.deadline !== null && b.deadline !== null && a.deadline !== b.deadline) {
+    return a.deadline - b.deadline;
+  }
+  const byRound = compareRoundIdsExact(a.roundId, b.roundId);
+  if (byRound !== 0) return byRound;
+  return DEADLINE_KIND_ORDER[a.kind] - DEADLINE_KIND_ORDER[b.kind];
+}
+
+function emptyGroups(): DeadlineForecastGroups {
+  return { overdue: [], imminent: [], soon: [], upcoming: [], unavailable: [] };
+}
+
+/**
+ * Build a read-only forecast of upcoming commit, reveal and void deadlines
+ * from an existing keeper status snapshot.
+ *
+ * Terminal rounds (Settled/Voided) are excluded, and so are deadlines of phases
+ * a round has already completed. Deadlines the snapshot does
+ * not provide go into `unavailable` rather than being guessed. Deadlines are
+ * included up to and including `now + lookaheadSeconds`; equal deadlines are
+ * ordered by exact round id and then commit → reveal → void.
+ */
+export function buildDeadlineForecast(
+  status: KeeperStatusResponse,
+  options: DeadlineForecastOptions = {},
+): DeadlineForecast {
+  const lookaheadSeconds =
+    options.lookaheadSeconds ?? DEFAULT_DEADLINE_LOOKAHEAD_SECONDS;
+  if (!Number.isFinite(lookaheadSeconds) || lookaheadSeconds < 0) {
+    throw new Error(
+      `lookaheadSeconds must be a non-negative finite number, got ${JSON.stringify(options.lookaheadSeconds)}`,
+    );
+  }
+
+  const now = options.nowSeconds ?? Math.floor(Date.parse(status.now) / 1000);
+  if (!Number.isFinite(now)) {
+    throw new Error(`status.now must be a valid timestamp, got ${JSON.stringify(status.now)}`);
+  }
+
+  const horizon = now + lookaheadSeconds;
+  const groups = emptyGroups();
+  const excluded = { terminal: 0, beyondHorizon: 0 };
+
+  for (const round of status.rounds) {
+    if (round.status === "Settled" || round.status === "Voided") {
+      excluded.terminal += 1;
+      continue;
+    }
+
+    for (const kind of DEADLINE_KINDS) {
+      if (!isDeadlineApplicable(round.status, kind)) continue;
+      const deadline = deadlineFor(round, kind);
+      const entry: DeadlineEntry = {
+        roundId: round.roundId,
+        kind,
+        deadline,
+        status: round.status,
+      };
+
+      if (deadline === null) {
+        groups.unavailable.push(entry);
+        continue;
+      }
+      if (deadline > horizon) {
+        excluded.beyondHorizon += 1;
+        continue;
+      }
+      groups[classifyUrgency(deadline, now)].push(entry);
+    }
+  }
+
+  for (const key of Object.keys(groups) as DeadlineGroupKey[]) {
+    groups[key].sort(compareDeadlineEntries);
+  }
+
+  return {
+    now,
+    lookaheadSeconds,
+    horizon,
+    groups,
+    counts: {
+      overdue: groups.overdue.length,
+      imminent: groups.imminent.length,
+      soon: groups.soon.length,
+      upcoming: groups.upcoming.length,
+      unavailable: groups.unavailable.length,
+    },
+    excluded,
+  };
+}
+
+const DEADLINE_GROUP_LABELS: Array<[DeadlineGroupKey, string]> = [
+  ["overdue", "Overdue"],
+  ["imminent", "Imminent"],
+  ["soon", "Soon"],
+  ["upcoming", "Upcoming"],
+  ["unavailable", "Unavailable"],
+];
+
+/** Stable JSON rendering of a forecast, for `--json` and scripting. */
+export function formatDeadlineForecastJson(forecast: DeadlineForecast): string {
+  return JSON.stringify(forecast, null, 2);
+}
+
+/** Human-readable rendering of a forecast for the keeper CLI. */
+export function formatDeadlineForecast(forecast: DeadlineForecast): string {
+  const iso = (seconds: number): string => new Date(seconds * 1000).toISOString();
+  const lines = [
+    `Deadline forecast — now ${iso(forecast.now)}, ` +
+      `look-ahead ${forecast.lookaheadSeconds}s (until ${iso(forecast.horizon)})`,
+  ];
+
+  for (const [key, label] of DEADLINE_GROUP_LABELS) {
+    const entries = forecast.groups[key];
+    lines.push(`${label} (${entries.length})`);
+    for (const entry of entries) {
+      const when = entry.deadline === null ? "unavailable" : iso(entry.deadline);
+      lines.push(
+        `  round ${entry.roundId}  ${entry.kind.padEnd(6)}  ${when}  (${entry.status})`,
+      );
+    }
+  }
+
+  lines.push(
+    `Excluded: ${forecast.excluded.terminal} terminal round(s), ` +
+      `${forecast.excluded.beyondHorizon} deadline(s) beyond the look-ahead`,
+  );
+  return lines.join("\n");
+}

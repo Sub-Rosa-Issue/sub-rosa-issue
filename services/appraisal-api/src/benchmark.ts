@@ -8,6 +8,8 @@
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
+import { normalizeError } from "@sub-rosa/logging/errors";
+
 import {
   APPRAISAL_MODEL,
   AppraisalInputError,
@@ -149,7 +151,7 @@ function validateGroups(groups: readonly AppraisalBenchmarkGroup[]): void {
 }
 
 function failureMessage(error: unknown): string {
-  if (error instanceof AppraisalInputError) return error.message;
+  if (error instanceof AppraisalInputError) return normalizeError(error).message;
   if (error instanceof Error && error.name) return error.name;
   return "appraisal failed";
 }

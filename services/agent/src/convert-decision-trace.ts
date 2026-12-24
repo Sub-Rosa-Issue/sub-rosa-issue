@@ -10,6 +10,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { normalizeError } from "@sub-rosa/logging/errors";
+
 import {
   convertRecordedBidderRun,
   DecisionTraceError,
@@ -31,7 +33,7 @@ export async function convertDecisionTraceFile(
     raw = JSON.parse((await readFile(resolve(inputPath))).toString("utf8"));
   } catch (error) {
     throw new DecisionTraceError(
-      `could not read recorded bidder run: ${error instanceof Error ? error.message : "invalid JSON"}`,
+      `could not read recorded bidder run: ${normalizeError(error).message}`,
     );
   }
   const trace = convertRecordedBidderRun(raw);
@@ -53,9 +55,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         if (!outputPath) process.stdout.write(json);
       })
       .catch((error: unknown) => {
-        process.stderr.write(
-          `${error instanceof Error ? error.message : "conversion failed"}\n`,
-        );
+        process.stderr.write(`${normalizeError(error).message}\n`);
         process.exitCode = 1;
       });
   }

@@ -1,9 +1,14 @@
 // Copyright (c) 2026 Sub Rosa contributors
+import { useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
+import { buildDashboardSnapshot } from "../dashboard/snapshot";
 import {
-  useDashboardData,
-  type DashboardRefreshMode,
-} from "../hooks/useDashboardData";
+  DashboardSnapshotImportError,
+  readDashboardSnapshotFile,
+} from "../dashboard/snapshot-import";
+import type { DashboardData } from "../dashboard/types";
+import { isStale, useDashboardData } from "../hooks/useDashboardData";
+import { useTime } from "../lib/time";
 import { LOGO_SRC } from "../lib/chain";
 import {
   RoundStatusCard,
@@ -12,72 +17,8 @@ import {
   SettlementCard,
   DashboardEmptyState,
   DashboardErrorState,
+  FreshnessBreakdown,
 } from "../components/dashboard";
-
-function formatRefreshTime(iso: string | null): string {
-  if (!iso) return "Never";
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return "Unknown";
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "short",
-    timeStyle: "medium",
-  }).format(parsed);
-}
-
-function RefreshControls({
-  refreshMode,
-  setRefreshMode,
-  refetch,
-  loading,
-  lastSuccessfulRefreshAt,
-}: {
-  refreshMode: DashboardRefreshMode;
-  setRefreshMode: (mode: DashboardRefreshMode) => void;
-  refetch: () => void;
-  loading: boolean;
-  lastSuccessfulRefreshAt: string | null;
-}) {
-  return (
-    <div className="dashboard-refresh-bar">
-      <div
-        className="dashboard-refresh-modes"
-        role="group"
-        aria-label="Dashboard refresh mode"
-      >
-        <button
-          type="button"
-          className="secondary-action compact"
-          aria-pressed={refreshMode === "auto"}
-          onClick={() => setRefreshMode("auto")}
-        >
-          Auto refresh
-        </button>
-        <button
-          type="button"
-          className="secondary-action compact"
-          aria-pressed={refreshMode !== "auto"}
-          onClick={() => setRefreshMode("manual")}
-        >
-          Low bandwidth
-        </button>
-      </div>
-      <button
-        type="button"
-        className="secondary-action compact"
-        onClick={refetch}
-        aria-busy={loading}
-      >
-        {loading ? "Refreshing…" : "Update now"}
-      </button>
-      <span className="dashboard-last-refresh" role="status" aria-live="polite">
-        Last successful refresh:{" "}
-        <time dateTime={lastSuccessfulRefreshAt ?? undefined}>
-          {formatRefreshTime(lastSuccessfulRefreshAt)}
-        </time>
-      </span>
-    </div>
-  );
-}
 
 function StaleBanner({ fetchedAt }: { fetchedAt: string }) {
   const formatted = new Intl.DateTimeFormat(undefined, {
@@ -117,19 +58,99 @@ function LoadingState() {
   );
 }
 
+function formatRecordedAt(value: string): string {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(parsed);
+}
+
+function RecordedSnapshotBanner({ recordedAt }: { recordedAt: string }) {
+  return (
+    <div className="dashboard-recorded-banner" role="status">
+      <strong>Recorded snapshot</strong>
+      <span>
+        Live data is hidden. Showing data recorded at{" "}
+        {formatRecordedAt(recordedAt)}.
+      </span>
+    </div>
+  );
+}
+
+function SnapshotImportErrorBanner({
+  error,
+}: {
+  error: DashboardSnapshotImportError;
+}) {
+  return (
+    <div className="dashboard-import-error" role="alert">
+      <strong>Could not inspect snapshot</strong>
+      <p>{error.message}</p>
+      {error.issues.length > 0 && (
+        <ul>
+          {error.issues.map((issue) => (
+            <li key={issue}>{issue}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const {
-    data,
-    loading,
-    error,
-    stale,
-    refetch,
-    snapshot,
-    refreshMode,
-    setRefreshMode,
-    lastSuccessfulRefreshAt,
-  } = useDashboardData();
+  const live = useDashboardData();
+  const { refetch } = live;
+  const { clock } = useTime();
+  // A recorded snapshot only replaces what this page shows. The live hook keeps
+  // running, so its cross-tab polling lease is unaffected.
+  const [recorded, setRecorded] = useState<DashboardData | null>(null);
+  const inspecting = recorded !== null;
+  const recordedSnapshot = useMemo(
+    () =>
+      recorded &&
+      // Projected from the recorded status alone: the live drand clock must not
+      // turn sealed data into revealed data.
+      buildDashboardSnapshot(
+        recorded,
+        false,
+        isStale(recorded.meta.fetchedAt, clock.nowMs()),
+        null,
+      ),
+    [recorded, clock],
+  );
+  const data = recorded ?? live.data;
+  const loading = !inspecting && live.loading;
+  const error = inspecting ? null : live.error;
+  const snapshot = recordedSnapshot ?? live.snapshot;
+  const freshness = inspecting ? null : live.freshness;
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<DashboardSnapshotImportError | null>(
+    null,
+  );
+
+  async function onSnapshotFile(file: File | undefined): Promise<void> {
+    if (!file) return;
+    setImportError(null);
+    setImporting(true);
+    try {
+      setRecorded(await readDashboardSnapshotFile(file));
+    } catch (e) {
+      setImportError(
+        e instanceof DashboardSnapshotImportError
+          ? e
+          : new DashboardSnapshotImportError(
+              "invalid_json",
+              "Could not read the selected dashboard snapshot",
+            ),
+      );
+    } finally {
+      setImporting(false);
+    }
+  }
 
   const transition = reduce
     ? { duration: 0 }
@@ -148,6 +169,47 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
           <span>Sub Rosa</span>
         </button>
         <div className="dashboard-nav-actions">
+          <input
+            ref={fileInputRef}
+            className="dashboard-file-input"
+            type="file"
+            accept=".json,application/json"
+            aria-label="Saved dashboard snapshot JSON file"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              void onSnapshotFile(file);
+            }}
+          />
+          {inspecting ? (
+            <button
+              type="button"
+              className="secondary-action compact"
+              onClick={() => {
+                setRecorded(null);
+                setImportError(null);
+              }}
+            >
+              Exit snapshot
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="secondary-action compact"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+            >
+              {importing ? "Reading..." : "Inspect snapshot"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary-action compact"
+            onClick={refetch}
+            disabled={loading || inspecting}
+          >
+            {loading ? "Refreshing..." : inspecting ? "Live hidden" : "Refresh"}
+          </button>
           <button type="button" className="secondary-action compact" onClick={goHome}>
             Back to home
           </button>
@@ -165,27 +227,19 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <p>Real-time keeper actions and settlement status</p>
       </motion.header>
 
-      <RefreshControls
-        refreshMode={refreshMode}
-        setRefreshMode={setRefreshMode}
-        refetch={refetch}
-        loading={loading}
-        lastSuccessfulRefreshAt={lastSuccessfulRefreshAt}
-      />
-
-      {stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
+      {recorded && <RecordedSnapshotBanner recordedAt={recorded.meta.fetchedAt} />}
+      {importError && <SnapshotImportErrorBanner error={importError} />}
+      {!inspecting && live.stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
 
       {loading && !data ? (
         <LoadingState />
+      ) : error ? (
+        <DashboardErrorState error={error} onRetry={refetch} />
       ) : !data ? (
-        error ? (
-          <DashboardErrorState error={error} onRetry={refetch} />
-        ) : (
-          <DashboardEmptyState />
-        )
+        <DashboardEmptyState />
       ) : (
         <>
-          {error && <DashboardErrorState error={error} onRetry={refetch} />}
+          {freshness && <FreshnessBreakdown freshness={freshness} />}
           <motion.div
             className="dashboard-grid"
             initial={{ opacity: 0, y: 16 }}
@@ -198,7 +252,7 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
             </div>
             <div className="dashboard-column">
               <KeeperStatusCard data={data} snapshot={snapshot!} />
-              <BidderProgressCard data={data} />
+              <BidderProgressCard key={inspecting ? "recorded" : "live"} data={data} />
             </div>
           </motion.div>
         </>

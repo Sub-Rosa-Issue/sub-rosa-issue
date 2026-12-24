@@ -27,10 +27,39 @@ export {
 export {
   runBidderAgent,
   commitErrorCode,
+  bidderOutcomeCode,
   type AgentCommitOutcome,
   type BidderAgentConfig,
   type BidderAgentResult,
 } from "./bidder.js";
+
+export {
+  BIDDER_STAGES,
+  createConsoleProgressReporter,
+  formatBidderProgress,
+  type BidderOutcomeCode,
+  type BidderProgressCallback,
+  type BidderProgressEvent,
+  type BidderStage,
+  type BidderStageCompleted,
+  type BidderStageFailed,
+  type BidderStageStarted,
+} from "./progress.js";
+
+export {
+  buildSpendingLedger,
+  formatSpendingLedgerReport,
+  serializeSpendingLedger,
+  type AgentRoundSpendingEntry,
+  type AppraisalAllowanceInput,
+  type AppraisalLedgerRecord,
+  type AppraisalOutcomeStatus,
+  type BuildSpendingLedgerOptions,
+  type LedgerBucket,
+  type LedgerDiscrepancy,
+  type LedgerDiscrepancyCode,
+  type SpendingLedger,
+} from "./spending-ledger.js";
 
 export {
   BIDDER_STAGE_ORDER,
@@ -43,7 +72,7 @@ export {
   buildPublicDecisionTrace,
   convertRecordedBidderRun,
   parseRecordedBidderRun,
-  type BidderStage,
+  type BidderStage as DecisionTraceStage,
   type PublicDecisionEvent,
   type PublicDecisionTrace,
   type PublicDetailValue,

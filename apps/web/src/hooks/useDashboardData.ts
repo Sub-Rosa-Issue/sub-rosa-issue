@@ -6,49 +6,33 @@ import type { DashboardSnapshot } from "@sub-rosa/sdk";
 import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
 import { assertDashboardData } from "../dashboard/fixture-health-check";
 import { buildDashboardSnapshot } from "../dashboard/snapshot";
+import {
+  DASHBOARD_STALE_THRESHOLD_MS,
+  FRESHNESS_AGE_TICK_MS,
+  projectDashboardFreshness,
+  type DashboardFreshness,
+} from "../dashboard/freshness";
+import {
+  sameDashboardScope, createDashboardRefreshLease, dashboardRefreshNetworkKey, isNewerDashboardData, mayClaimDashboardRefreshLease,
+  ownsDashboardRefreshLease, requiresIndependentDashboardPolling,
+} from "../dashboard/refresh-lease";
 import { useTime } from "../lib/time";
 import { useDrandCountdown } from "./useDrandCountdown";
 
-const STALE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
+const STALE_THRESHOLD_MS = DASHBOARD_STALE_THRESHOLD_MS;
 const LIVE_POLL_INTERVAL_MS = 30 * 1000; // 30 seconds
-
-export type DashboardRefreshMode = "auto" | "manual" | "low-bandwidth";
-export const DASHBOARD_REFRESH_MODES: readonly DashboardRefreshMode[] = [
-  "auto",
-  "manual",
-  "low-bandwidth",
-] as const;
-
-export type PageVisibility = "visible" | "hidden";
-
-export interface UseDashboardDataOptions {
-  /** Overrides VITE_DASHBOARD_ENDPOINT (used by deterministic tests). */
-  endpoint?: string;
-  /** Initial refresh mode. Default: automatic polling. */
-  refreshMode?: DashboardRefreshMode;
-}
+const LEASE_MS = 15 * 1000;
+const LEASE_RETRY_MS = 2 * 1000;
+const LEASE_VERIFY_MS = 40;
 
 export interface UseDashboardDataResult {
   data: DashboardData | null;
   snapshot: DashboardSnapshot | null;
+  freshness: DashboardFreshness | null;
   loading: boolean;
   error: string | null;
   stale: boolean;
-  /** Manual update action. Safe to call while another request is pending. */
   refetch: () => void;
-  refreshMode: DashboardRefreshMode;
-  setRefreshMode: (mode: DashboardRefreshMode) => void;
-  /** Timestamp of the last successful refresh, independent of round data. */
-  lastSuccessfulRefreshAt: string | null;
-  pageVisible: boolean;
-}
-
-interface DashboardDataState {
-  data: DashboardData | null;
-  loading: boolean;
-  error: string | null;
-  stale: boolean;
-  lastSuccessfulRefreshAt: string | null;
 }
 
 /**
@@ -75,204 +59,245 @@ export function isStale(fetchedAt: string | null | undefined, nowMs: number): bo
   return nowMs - fetchedTime > STALE_THRESHOLD_MS;
 }
 
-/** Read the page visibility without assuming a browser global exists. */
-export function readPageVisibility(doc?: Document | null): PageVisibility {
-  const resolved = doc ?? (typeof document !== "undefined" ? document : null);
-  return resolved?.visibilityState === "hidden" ? "hidden" : "visible";
-}
-
-/** Subscribe to visibility changes. Returns a no-op cleanup outside a browser. */
-export function subscribePageVisibility(
-  callback: (visibility: PageVisibility) => void,
-  doc?: Document | null,
-): () => void {
-  const resolved = doc ?? (typeof document !== "undefined" ? document : null);
-  if (!resolved?.addEventListener) return () => {};
-  const handler = () => callback(readPageVisibility(resolved));
-  resolved.addEventListener("visibilitychange", handler);
-  return () => resolved.removeEventListener("visibilitychange", handler);
-}
-
-function resolveEndpoint(explicit?: string): string | undefined {
-  if (explicit !== undefined) return explicit;
-  const env = (import.meta as ImportMeta & {
-    env?: Record<string, string | undefined>;
-  }).env;
-  return env?.VITE_DASHBOARD_ENDPOINT;
+export interface UseDashboardDataOptions {
+  /** Explicit endpoint override. Defaults to VITE_DASHBOARD_ENDPOINT. */
+  endpoint?: string | null;
 }
 
 export function useDashboardData(
   options: UseDashboardDataOptions = {},
 ): UseDashboardDataResult {
   const { clock, scheduler } = useTime();
-  const endpoint = resolveEndpoint(options.endpoint);
+  const configuredEndpoint = import.meta.env?.VITE_DASHBOARD_ENDPOINT as
+    | string
+    | undefined;
+  const endpoint =
+    options.endpoint === undefined
+      ? configuredEndpoint
+      : (options.endpoint ?? undefined);
   const useFixture = !endpoint?.trim();
+  const source = useFixture ? "fixture" : "live";
 
-  const [state, setState] = useState<DashboardDataState>(() => ({
+  const [state, setState] = useState<
+    Omit<UseDashboardDataResult, "snapshot" | "freshness" | "refetch">
+  >(() => ({
     data: null,
     loading: true,
     error: null,
     stale: false,
-    lastSuccessfulRefreshAt: null,
   }));
-  const [refreshMode, setRefreshModeState] = useState<DashboardRefreshMode>(
-    options.refreshMode ?? "auto",
-  );
-  const [pageVisible, setPageVisible] = useState<boolean>(
-    () => readPageVisibility() === "visible",
-  );
+  const [ageNowMs, setAgeNowMs] = useState(() => clock.nowMs());
+  const latestData = useRef<DashboardData | null>(null);
+  const latestRequest = useRef(0);
+  const meta = state.data?.meta;
+  const scopeKey = meta ? JSON.stringify([meta.network, meta.contractId, meta.roundId]) : null;
 
-  const mounted = useRef(true);
-  const requestSeq = useRef(0);
-  const activeRequestSeq = useRef<number | null>(null);
-  const queued = useRef(false);
-  const deferredManual = useRef(false);
-  const modeRef = useRef(refreshMode);
-  const visibilityRef = useRef(pageVisible);
-  const startRefreshRef = useRef<(source?: "auto" | "manual") => void>(() => {});
-
-  const isCurrent = useCallback(
-    (seq: number) => mounted.current && seq === requestSeq.current,
-    [],
-  );
-
-  const fetchData = useCallback(
-    async (seq: number) => {
-      if (useFixture) {
-        if (!isCurrent(seq)) return;
-        setState((s) => ({
-          ...s,
-          data: DASHBOARD_FIXTURE,
-          loading: false,
-          error: null,
-          stale: isStale(DASHBOARD_FIXTURE.meta.fetchedAt, clock.nowMs()),
-          lastSuccessfulRefreshAt: clock.toISOString(),
-        }));
-        return;
-      }
-
-      setState((s) => (isCurrent(seq) ? { ...s, loading: true, error: null } : s));
-
-      try {
-        const response = await fetch(endpoint!);
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const json: unknown = await response.json();
-        assertDashboardData(json);
-        if (!isCurrent(seq)) return;
-
-        setState((s) => ({
-          ...s,
-          data: json,
-          loading: false,
-          error: null,
-          stale: isStale(json.meta.fetchedAt, clock.nowMs()),
-          lastSuccessfulRefreshAt: clock.toISOString(),
-        }));
-      } catch (e) {
-        if (!isCurrent(seq)) return;
-        const message = publicErrorMessage(e);
-        setState((s) => ({
-          ...s,
-          loading: false,
-          error: `Failed to fetch dashboard data: ${message}`,
-        }));
-      }
-    },
-    [endpoint, useFixture, clock, isCurrent],
-  );
-
-  const startRefresh = useCallback(
-    (source: "auto" | "manual" = "manual") => {
-      if (!mounted.current) return;
-      if (!visibilityRef.current) {
-        if (source === "manual") deferredManual.current = true;
-        return;
-      }
-      if (activeRequestSeq.current !== null) {
-        queued.current = true;
-        return;
-      }
-      const seq = ++requestSeq.current;
-      activeRequestSeq.current = seq;
-      void fetchData(seq).finally(() => {
-        if (activeRequestSeq.current !== seq) return;
-        activeRequestSeq.current = null;
-        if (queued.current && mounted.current && visibilityRef.current) {
-          queued.current = false;
-          startRefreshRef.current("manual");
-        }
-      });
-    },
-    [fetchData],
-  );
-  startRefreshRef.current = startRefresh;
-
-  const refetch = useCallback(() => startRefresh("manual"), [startRefresh]);
-
-  const setRefreshMode = useCallback((mode: DashboardRefreshMode) => {
-    if (mode === modeRef.current) return;
-    modeRef.current = mode;
-    // A response started under the previous mode must not update the UI.
-    requestSeq.current++;
-    activeRequestSeq.current = null;
-    queued.current = false;
-    deferredManual.current = false;
-    setRefreshModeState(mode);
-    setState((s) => ({ ...s, loading: false }));
-  }, []);
-
-  // Initial load. In low-bandwidth mode this is the only automatic request.
-  useEffect(() => {
-    mounted.current = true;
-    startRefresh("manual");
-    return () => {
-      mounted.current = false;
-      requestSeq.current++;
-      activeRequestSeq.current = null;
-      queued.current = false;
-      deferredManual.current = false;
-    };
-  }, [startRefresh]);
-
-  // Track visibility and coalesce one refresh when the page returns.
-  const wasHidden = useRef(false);
-  useEffect(() => {
-    visibilityRef.current = pageVisible;
-    if (!pageVisible) {
-      wasHidden.current = true;
-      if (queued.current && modeRef.current !== "auto") deferredManual.current = true;
-      queued.current = false;
+  const fetchData = useCallback(async () => {
+    const request = ++latestRequest.current;
+    if (useFixture) {
+      setState((s) => ({
+        ...s,
+        data: DASHBOARD_FIXTURE,
+        loading: false,
+        error: null,
+        stale: isStale(DASHBOARD_FIXTURE.meta.fetchedAt, clock.nowMs()),
+      }));
       return;
     }
-    if (!wasHidden.current) return;
-    wasHidden.current = false;
-    if (deferredManual.current) {
-      deferredManual.current = false;
-      startRefresh("manual");
-    } else if (modeRef.current === "auto") {
-      startRefresh("auto");
+
+    setState((s) => ({ ...s, loading: true, error: null }));
+
+    try {
+      const response = await fetch(endpoint!);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const json: unknown = await response.json();
+      if (request !== latestRequest.current) return;
+      assertDashboardData(json);
+      if (!isNewerDashboardData(json, latestData.current)) {
+        setState((s) => ({ ...s, loading: false, error: null }));
+        return;
+      }
+      latestData.current = json;
+
+      // A new contract or round starts a new observation window.  Replacing
+      // the data re-keys the freshness projection below, so old section
+      // observations are cleared instead of carried into the new round.
+      setState((s) => ({
+        ...s,
+        data: json,
+        loading: false,
+        error: null,
+        stale: isStale(json.meta.fetchedAt, clock.nowMs()),
+      }));
+    } catch (e) {
+      if (request !== latestRequest.current) return;
+      const message = publicErrorMessage(e);
+      setState((s) => ({
+        ...s,
+        loading: false,
+        error: `Failed to fetch dashboard data: ${message}`,
+      }));
     }
-  }, [pageVisible, startRefresh]);
+  }, [endpoint, useFixture, clock]);
 
   useEffect(() => {
-    const unsubscribe = subscribePageVisibility((visibility) => {
-      setPageVisible(visibility === "visible");
-    });
-    return unsubscribe;
-  }, []);
+    // Establish the scope from a direct response, never from a peer.
+    latestData.current = null;
+    setState({ data: null, loading: true, error: null, stale: false });
+    void fetchData();
+    return () => { latestRequest.current += 1; };
+  }, [fetchData]);
 
-  // Automatic polling only runs in auto mode while the page is visible.
   useEffect(() => {
-    if (useFixture || refreshMode !== "auto" || !pageVisible) return;
-    const handle = scheduler.setInterval(
-      () => startRefresh("auto"),
-      LIVE_POLL_INTERVAL_MS,
-    );
-    return () => scheduler.clear(handle);
-  }, [useFixture, refreshMode, pageVisible, scheduler, startRefresh]);
+    if (useFixture) return;
+    if (!scopeKey) {
+      const retry = scheduler.setInterval(() => { void fetchData(); }, LIVE_POLL_INTERVAL_MS);
+      return () => scheduler.clear(retry);
+    }
+    let cancelled = false;
+    const networkKey = dashboardRefreshNetworkKey(JSON.stringify([endpoint!.trim(), scopeKey]));
+    const leaseKey = `sub-rosa:dashboard-refresh:${networkKey}`;
+    const messageKey = `${leaseKey}:message`;
+    const owner = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    const canUseStorage = (() => {
+      try {
+        const probe = `${leaseKey}:probe:${owner}`;
+        localStorage.setItem(probe, "1");
+        localStorage.removeItem(probe);
+        return true;
+      } catch { return false; }
+    })();
+    let channel: BroadcastChannel | undefined;
+    try { channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(leaseKey); }
+    catch { channel = undefined; }
+    let isLeader = false;
+    let verifyHandle: ReturnType<typeof scheduler.setTimeout> | undefined;
+    let electionHandle: ReturnType<typeof scheduler.setInterval> | undefined;
+    let pollHandle: ReturnType<typeof scheduler.setInterval> | undefined;
+    let renewalHandle: ReturnType<typeof scheduler.setInterval> | undefined;
+
+    const readLease = (): { owner: string; expiresAt: number; roundId: number | null } | null => {
+      if (!canUseStorage) return null;
+      try {
+        const value: unknown = JSON.parse(localStorage.getItem(leaseKey) ?? "null");
+        if (!value || typeof value !== "object") return null;
+        const lease = value as Record<string, unknown>;
+        return typeof lease.owner === "string" && typeof lease.expiresAt === "number"
+          && Number.isFinite(lease.expiresAt) && lease.expiresAt <= clock.nowMs() + LEASE_MS
+          && (lease.roundId === null || typeof lease.roundId === "number")
+          ? { owner: lease.owner, expiresAt: lease.expiresAt, roundId: lease.roundId as number | null }
+          : null;
+      } catch { return null; }
+    };
+
+    const broadcast = (value: unknown) => {
+      channel?.postMessage(value);
+      if (canUseStorage) {
+        try {
+          localStorage.setItem(messageKey, JSON.stringify({ nonce: `${owner}:${Date.now()}`, value }));
+          localStorage.removeItem(messageKey);
+        }
+        catch { /* BroadcastChannel remains available when storage writes fail. */ }
+      }
+    };
+
+    const acceptData = (value: unknown) => {
+      try { assertDashboardData(value); } catch { return; }
+      const candidate = value;
+      if (cancelled || !latestData.current || !sameDashboardScope(candidate, latestData.current)) return;
+      if (!isNewerDashboardData(candidate, latestData.current)) return;
+      latestData.current = candidate;
+      setState((current) => ({ ...current, data: candidate, loading: false, error: null,
+        stale: isStale(candidate.meta.fetchedAt, clock.nowMs()) }));
+    };
+
+    const handleMessage = (raw: unknown) => {
+      if (!raw || typeof raw !== "object") return;
+      const message = raw as Record<string, unknown>;
+      if (message.type === "snapshot") acceptData(message.data);
+    };
+    const storageListener = (event: StorageEvent) => {
+      if (event.key === messageKey && event.newValue) {
+        try { handleMessage((JSON.parse(event.newValue) as { value?: unknown }).value); } catch { /* Ignore malformed cross-tab messages. */ }
+      }
+      if (event.key === leaseKey) elect();
+    };
+    const channelListener = (event: MessageEvent<unknown>) => handleMessage(event.data);
+    channel?.addEventListener("message", channelListener);
+    window.addEventListener("storage", storageListener);
+
+    const publishCurrent = () => {
+      const current = latestData.current;
+      if (cancelled || !isLeader || !current) return;
+      if (JSON.stringify([current.meta.network, current.meta.contractId, current.meta.roundId]) !== scopeKey) return;
+      broadcast({ type: "snapshot", data: current });
+    };
+    const setLeader = (next: boolean) => {
+      if (isLeader === next) return;
+      isLeader = next;
+      if (next) {
+        publishCurrent();
+        pollHandle = scheduler.setInterval(() => { void fetchData().then(publishCurrent); }, LIVE_POLL_INTERVAL_MS);
+      } else if (pollHandle !== undefined) {
+        scheduler.clear(pollHandle);
+        pollHandle = undefined;
+      }
+    };
+    const renew = () => {
+      if (!canUseStorage || !isLeader) return;
+      if (!mayClaimDashboardRefreshLease(readLease(), owner, clock.nowMs())) {
+        setLeader(false);
+        return;
+      }
+      try {
+        localStorage.setItem(leaseKey, JSON.stringify(createDashboardRefreshLease(
+          owner, clock.nowMs(), latestData.current?.meta.roundId ?? null,
+        )));
+        broadcast({ type: "heartbeat", owner, roundId: latestData.current?.meta.roundId ?? null });
+      } catch { setLeader(true); }
+    };
+    function elect() {
+      if (cancelled || !canUseStorage) return;
+      const lease = readLease();
+      if (isLeader && ownsDashboardRefreshLease(lease, owner, clock.nowMs())) return;
+      if (!mayClaimDashboardRefreshLease(lease, owner, clock.nowMs())) {
+        setLeader(false);
+        return;
+      }
+      try {
+        localStorage.setItem(leaseKey, JSON.stringify(createDashboardRefreshLease(
+          owner, clock.nowMs(), latestData.current?.meta.roundId ?? null,
+        )));
+        if (verifyHandle !== undefined) scheduler.clear(verifyHandle);
+        verifyHandle = scheduler.setTimeout(() => {
+          verifyHandle = undefined;
+          const confirmed = readLease();
+          setLeader(ownsDashboardRefreshLease(confirmed, owner, clock.nowMs()));
+        }, LEASE_VERIFY_MS);
+      } catch { setLeader(true); }
+    }
+    if (requiresIndependentDashboardPolling(canUseStorage, Boolean(channel))) setLeader(true);
+    else elect();
+    electionHandle = scheduler.setInterval(elect, LEASE_RETRY_MS);
+    renewalHandle = scheduler.setInterval(renew, Math.floor(LEASE_MS / 3));
+
+    return () => {
+      cancelled = true;
+      if (verifyHandle !== undefined) scheduler.clear(verifyHandle);
+      if (electionHandle !== undefined) scheduler.clear(electionHandle);
+      if (renewalHandle !== undefined) scheduler.clear(renewalHandle);
+      if (pollHandle !== undefined) scheduler.clear(pollHandle);
+      window.removeEventListener("storage", storageListener);
+      channel?.removeEventListener("message", channelListener);
+      channel?.close();
+      if (readLease()?.owner === owner) {
+        try { localStorage.removeItem(leaseKey); } catch { /* Lease expires if storage becomes unavailable. */ }
+      }
+    };
+  }, [fetchData, useFixture, scheduler, endpoint, scopeKey, clock]);
 
   // Update stale status periodically
   useEffect(() => {
@@ -289,6 +314,35 @@ export function useDashboardData(
     const handle = scheduler.setInterval(checkStale, 60_000);
     return () => scheduler.clear(handle);
   }, [state.data, clock, scheduler]);
+
+  // Local age ticker: advances the freshness projection without any network
+  // request.  Keyed on the contract + round identity so switching rounds or
+  // contracts clears the old observations and starts a fresh timer.
+  const dataIdentity = state.data
+    ? `${state.data.meta.contractId}:${state.data.meta.roundId}`
+    : null;
+
+  useEffect(() => {
+    if (!state.data) {
+      setAgeNowMs(clock.nowMs());
+      return;
+    }
+
+    setAgeNowMs(clock.nowMs());
+    const handle = scheduler.setInterval(
+      () => setAgeNowMs(clock.nowMs()),
+      FRESHNESS_AGE_TICK_MS,
+    );
+    return () => scheduler.clear(handle);
+  }, [dataIdentity, state.data, clock, scheduler]);
+
+  const freshness = useMemo<DashboardFreshness | null>(() => {
+    if (!state.data) return null;
+    return projectDashboardFreshness(state.data, {
+      nowMs: ageNowMs,
+      source,
+    });
+  }, [state.data, ageNowMs, source]);
 
   // Build the shared snapshot from the drand countdown for the current round's
   // reveal round.  useDrandCountdown returns a stable object that updates when
@@ -309,9 +363,7 @@ export function useDashboardData(
   return {
     ...state,
     snapshot,
-    refetch,
-    refreshMode,
-    setRefreshMode,
-    pageVisible,
+    freshness,
+    refetch: fetchData,
   };
 }

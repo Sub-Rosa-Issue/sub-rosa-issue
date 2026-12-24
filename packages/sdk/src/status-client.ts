@@ -289,6 +289,51 @@ export class KeeperStatusClient {
     return this.getJSON<KeeperRoundStatusView>(`/status/rounds/${roundId}`, signal);
   }
 
+  async getRounds(
+    roundIds: readonly (number | bigint | string)[],
+    options: GetRoundsOptions = {},
+  ): Promise<RoundStatusOutcome[]> {
+    const concurrency = options.concurrency ?? 4;
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      throw new Error("concurrency must be a positive integer");
+    }
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
+      throw new Error("timeoutMs must be a positive integer");
+    }
+
+    const keys = roundIds.map(String);
+    const unique = [...new Set(keys)];
+    const cache = new Map<string, Promise<KeeperRoundStatusView>>();
+    const pending = (roundId: string) => {
+      let request = cache.get(roundId);
+      if (!request) {
+        request = this.getJSON<KeeperRoundStatusView>(
+          `/status/rounds/${roundId}`,
+          options.signal,
+          timeoutMs,
+        );
+        cache.set(roundId, request);
+      }
+      return request;
+    };
+
+    let next = 0;
+    const results = new Map<string, RoundStatusOutcome>();
+    const worker = async (): Promise<void> => {
+      while (next < unique.length) {
+        const roundId = unique[next++]!;
+        try {
+          results.set(roundId, { roundId, status: "fulfilled", value: await pending(roundId) });
+        } catch (error) {
+          results.set(roundId, { roundId, status: "rejected", error });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, unique.length) }, () => worker()));
+    return keys.map((roundId) => results.get(roundId)!);
+  }
+
   async getHealth(signal?: AbortSignal): Promise<KeeperHealthResponse> {
     return this.getJSON<KeeperHealthResponse>("/status/health", signal);
   }
@@ -297,10 +342,10 @@ export class KeeperStatusClient {
     return this.getJSON<{ ok: boolean; [k: string]: unknown }>("/healthz", signal);
   }
 
-  async getJSON<T>(path: string, callerSignal?: AbortSignal): Promise<T> {
+  async getJSON<T>(path: string, callerSignal?: AbortSignal, timeoutMs: number = this.timeoutMs): Promise<T> {
     const url = fullURL(this.baseURL, path);
     const controller = new AbortController();
-    const timeoutError = new KeeperStatusTimeoutError(this.timeoutMs);
+    const timeoutError = new KeeperStatusTimeoutError(timeoutMs);
     let onTimeout!: () => void;
     // Racing the scheduler timer also bounds a fetch that ignores the abort signal.
     const timedOut = new Promise<never>((_resolve, reject) => {
@@ -309,9 +354,13 @@ export class KeeperStatusClient {
         reject(timeoutError);
       };
     });
-    const timer = this.scheduler.setTimeout(onTimeout, this.timeoutMs);
+    const timer = this.scheduler.setTimeout(onTimeout, timeoutMs);
     const forwardAbort = () => controller.abort(callerSignal?.reason);
-    callerSignal?.addEventListener("abort", forwardAbort, { once: true });
+    if (callerSignal?.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal?.addEventListener("abort", forwardAbort, { once: true });
+    }
     const request = (async () => {
       // Never follow redirects: a 3xx would otherwise resend the request (and
       // any future auth headers) to an unreviewed Location origin.
@@ -338,6 +387,16 @@ export class KeeperStatusClient {
       request.catch(() => {});
     }
   }
+}
+
+export type RoundStatusOutcome =
+  | { roundId: string; status: "fulfilled"; value: KeeperRoundStatusView }
+  | { roundId: string; status: "rejected"; error: unknown };
+
+export interface GetRoundsOptions {
+  concurrency?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 // Convenience — one-shot status fetch without constructing a client.

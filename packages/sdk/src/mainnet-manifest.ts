@@ -4,8 +4,8 @@
 // of browser bundles, so callers that already have a parsed manifest (or run in
 // a browser) depend on `mainnet-artifacts.js` alone.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeError } from "@sub-rosa/logging/errors";
 
@@ -146,4 +146,135 @@ export function loadMainnetReadinessFixture(
     );
   }
   return { fixture, path: resolved };
+}
+
+export type ReleaseDiagnosticKind =
+  | "missing"
+  | "duplicate"
+  | "unexpected"
+  | "out_of_root";
+
+export interface ReleaseDiagnostic {
+  kind: ReleaseDiagnosticKind;
+  path: string;
+  declaration?: string;
+  message: string;
+}
+
+export interface ReleaseValidationResult {
+  ok: boolean;
+  diagnostics: ReleaseDiagnostic[];
+}
+
+const portable = (path: string): string =>
+  path.split(sep).join("/").replace(/^\.\//, "");
+
+function walkFiles(root: string, directory = root): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = resolve(directory, entry.name);
+    if (entry.isDirectory()) found.push(...walkFiles(root, path));
+    else if (entry.isFile()) found.push(portable(relative(root, path)));
+  }
+  return found.sort();
+}
+
+function extractReferences(manifest: unknown): string[] {
+  if (!manifest || typeof manifest !== "object") return [];
+  const record = manifest as Record<string, unknown>;
+  for (const key of ["files", "artifacts", "references"]) {
+    const value = record[key];
+    if (!Array.isArray(value)) continue;
+    return value.map((entry) => {
+      if (typeof entry === "string") return entry;
+      if (entry && typeof entry === "object") {
+        const ref = entry as Record<string, unknown>;
+        for (const field of ["path", "file", "ref"]) {
+          if (typeof ref[field] === "string") return ref[field] as string;
+        }
+      }
+      return "";
+    });
+  }
+  return [];
+}
+
+/** Validate manifest-declared release files against an explicit local fixture directory. */
+export function validateReleaseManifest(
+  manifest: unknown,
+  fixtureDir: string,
+): ReleaseValidationResult {
+  const root = resolve(fixtureDir);
+  if (!existsSync(root) || !statSync(root).isDirectory()) {
+    return {
+      ok: false,
+      diagnostics: [{
+        kind: "missing",
+        path: ".",
+        message: `fixture directory does not exist: ${portable(root)}`,
+      }],
+    };
+  }
+  const actual = new Set(walkFiles(root));
+  const diagnostics: ReleaseDiagnostic[] = [];
+  const declared = extractReferences(manifest);
+  const counts = new Map<string, number>();
+  for (const declaration of declared) {
+    if (!declaration) continue;
+    counts.set(declaration, (counts.get(declaration) ?? 0) + 1);
+  }
+  const seen = new Set<string>();
+  for (const declaration of declared) {
+    if (!declaration) continue;
+    const portableDeclaration = declaration.replace(/\\/g, "/");
+    if (isAbsolute(declaration) || portableDeclaration.startsWith("/") ||
+        portableDeclaration.split("/").includes("..")) {
+      diagnostics.push({
+        kind: "out_of_root",
+        path: portable(portableDeclaration),
+        declaration,
+        message: `reference escapes fixture root: ${portableDeclaration}`,
+      });
+      continue;
+    }
+    const target = resolve(root, ...portableDeclaration.split("/"));
+    const inside = relative(root, target);
+    if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+      diagnostics.push({
+        kind: "out_of_root",
+        path: portable(portableDeclaration),
+        declaration,
+        message: `reference escapes fixture root: ${portableDeclaration}`,
+      });
+      continue;
+    }
+    const path = portable(relative(root, target));
+    if ((counts.get(declaration) ?? 0) > 1 && !seen.has(path)) {
+      diagnostics.push({
+        kind: "duplicate",
+        path,
+        declaration,
+        message: `reference declared ${counts.get(declaration)} times: ${path}`,
+      });
+    }
+    seen.add(path);
+    if (!existsSync(target) || !statSync(target).isFile()) {
+      diagnostics.push({
+        kind: "missing",
+        path,
+        declaration,
+        message: `missing file: ${path}`,
+      });
+    }
+  }
+  for (const path of actual) {
+    if (!seen.has(path)) {
+      diagnostics.push({
+        kind: "unexpected",
+        path,
+        message: `unexpected file: ${path}`,
+      });
+    }
+  }
+  return { ok: diagnostics.length === 0, diagnostics };
 }

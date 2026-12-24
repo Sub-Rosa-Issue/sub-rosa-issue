@@ -8,6 +8,8 @@ import { runAppraisalBenchmark } from "./benchmark.js";
 import { benchmarkWorkload } from "./fixtures/index.js";
 import { pathToFileURL } from "node:url";
 
+import { normalizeError } from "@sub-rosa/logging/errors";
+
 export interface BenchmarkCliOptions {
   warmupRuns?: number;
   measuredRuns?: number;
@@ -51,7 +53,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.stdout.write(benchmarkReportJson(options));
     }
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : "benchmark failed"}\n`);
+    process.stderr.write(`${normalizeError(error).message}\n`);
     process.exitCode = 1;
   }
 }

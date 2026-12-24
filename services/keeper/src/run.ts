@@ -14,8 +14,12 @@ const diagnostics = createLogger("services.keeper.src.run");
 //   RPC_URL                default https://soroban-testnet.stellar.org
 //   NETWORK_PASSPHRASE     default testnet
 //   KEEPER_CHECKPOINT_PATH default .keeper-checkpoint.json
+//
+// Read-only forecast mode (no KEEPER_SECRET required):
+//   npm run forecast -- [--lookahead <seconds>] [--json]
+//   or: node --import tsx src/run.ts --deadlines [--lookahead <seconds>] [--json]
 
-import { SubRosaClient } from "@sub-rosa/sdk";
+import { assertNoUrlCredentials, SubRosaClient } from "@sub-rosa/sdk";
 import { quicknet } from "@sub-rosa/tlock";
 
 import {
@@ -28,8 +32,108 @@ import {
   parseKeeperRunConfig,
 } from "./dry-run.js";
 import { keepRound } from "./keeper.js";
+import {
+  buildDeadlineForecast,
+  buildKeeperStatus,
+  DEFAULT_DEADLINE_LOOKAHEAD_SECONDS,
+  formatDeadlineForecast,
+  formatDeadlineForecastJson,
+} from "./status.js";
+import { KeeperStore } from "./store.js";
+
+const DEFAULT_RPC_URL = "https://soroban-testnet.stellar.org";
+const DEFAULT_NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
+
+export interface DeadlineCliOptions {
+  lookaheadSeconds: number;
+  json: boolean;
+}
+
+function parseLookahead(raw: string | undefined, source: string): number {
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    throw new Error(`${source} must be a non-negative number of seconds, got ${JSON.stringify(raw)}`);
+  }
+  return seconds;
+}
+
+/**
+ * Parse the read-only `--deadlines` / `forecast` mode. Returns null for the
+ * normal keeper run so existing invocations are unchanged.
+ */
+export function parseDeadlineCliArgs(
+  args: string[],
+  env: Record<string, string | undefined> = process.env,
+): DeadlineCliOptions | null {
+  const start = args.findIndex((arg) => arg === "--deadlines" || arg === "deadlines" || arg === "forecast");
+  if (start === -1) return null;
+
+  const envLookahead = env.KEEPER_DEADLINE_LOOKAHEAD_SECONDS?.trim();
+  const options: DeadlineCliOptions = {
+    lookaheadSeconds: envLookahead
+      ? parseLookahead(envLookahead, "KEEPER_DEADLINE_LOOKAHEAD_SECONDS")
+      : DEFAULT_DEADLINE_LOOKAHEAD_SECONDS,
+    json: false,
+  };
+
+  for (let i = start + 1; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "--json") {
+      options.json = true;
+      continue;
+    }
+    if (arg === "--lookahead") {
+      options.lookaheadSeconds = parseLookahead(args[i + 1], "--lookahead");
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--lookahead=")) {
+      options.lookaheadSeconds = parseLookahead(arg.slice("--lookahead=".length), "--lookahead");
+      continue;
+    }
+    throw new Error(`unknown argument for --deadlines: ${JSON.stringify(arg)}`);
+  }
+
+  return options;
+}
+
+async function runDeadlineForecast(options: DeadlineCliOptions): Promise<void> {
+  const contractId = process.env.ROUND_CONTRACT_ID?.trim();
+  if (!contractId) throw new Error("missing required env var ROUND_CONTRACT_ID");
+  const rpcUrl = process.env.RPC_URL ?? DEFAULT_RPC_URL;
+  assertNoUrlCredentials(rpcUrl, "RPC_URL");
+  const networkPassphrase = process.env.NETWORK_PASSPHRASE ?? DEFAULT_NETWORK_PASSPHRASE;
+
+  const reader = new SubRosaClient({
+    rpcUrl,
+    networkPassphrase,
+    contractId,
+  });
+  const store = new KeeperStore();
+  const status = await buildKeeperStatus({
+    reader,
+    drand: quicknet(),
+    storeRounds: () => store.listRounds(),
+    contractId,
+    network: networkPassphrase,
+  });
+  const forecast = buildDeadlineForecast(status, {
+    lookaheadSeconds: options.lookaheadSeconds,
+  });
+
+  const output = options.json
+    ? formatDeadlineForecastJson(forecast)
+    : formatDeadlineForecast(forecast);
+  process.stdout.write(`${output}\n`);
+}
 
 async function main() {
+  const deadlineOptions = parseDeadlineCliArgs(process.argv.slice(2));
+  if (deadlineOptions) {
+    await runDeadlineForecast(deadlineOptions);
+    return;
+  }
+
   const config = parseKeeperRunConfig();
 
   if (config.dryRun) {
@@ -99,7 +203,18 @@ function bigintReplacer(_key: string, value: unknown): unknown {
   return typeof value === "bigint" ? value.toString() : value;
 }
 
-main().catch((err) => {
-  diagnostics.error("keeper-failed", "keeper failed:", { "err_0": normalizeError(err) });
-  process.exit(1);
-});
+const isCli =
+  typeof process !== "undefined" &&
+  Boolean(
+    process.argv[1] &&
+      (process.argv[1].endsWith("run.ts") ||
+        process.argv[1].endsWith("run.js") ||
+        process.argv[1].endsWith("run")),
+  );
+
+if (isCli) {
+  main().catch((err) => {
+    diagnostics.error("keeper-failed", "keeper failed:", { "err_0": normalizeError(err) });
+    process.exit(1);
+  });
+}

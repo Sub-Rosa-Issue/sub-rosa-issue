@@ -1,5 +1,6 @@
 import { normalizeError } from "@sub-rosa/logging/errors";
 import { createLogger } from '@sub-rosa/logging';
+import { assertUsdcSetupAsset } from '@sub-rosa/sdk/asset-config';
 const diagnostics = createLogger("services.appraisal-api.scripts.usdc-setup");
 // USDC asset provisioning for the x402 e2e (classic ops via Horizon).
 // Trustlines for the payer (client) + resource server, and mint USDC to the
@@ -12,7 +13,6 @@ import {
   Keypair,
   Networks,
   Operation,
-  StrKey,
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
@@ -27,25 +27,6 @@ const reqEnv = (n: string): string => {
   if (!v) throw new Error(`missing required env var ${n}`);
   return v;
 };
-
-function assertUsdcSetupAsset(input: {
-  networkPassphrase: string;
-  sacContractId?: string;
-  decimals?: number;
-}): void {
-  if (input.networkPassphrase === Networks.PUBLIC) {
-    throw new Error("refusing to run USDC setup on mainnet");
-  }
-  if (!input.sacContractId || !StrKey.isValidContract(input.sacContractId)) {
-    throw new Error("USDK_SAC_CONTRACT_ID must be a valid contract id");
-  }
-  if (
-    input.decimals !== undefined &&
-    (!Number.isSafeInteger(input.decimals) || input.decimals < 0 || input.decimals > 18)
-  ) {
-    throw new Error("USDK_DECIMALS must be an integer between 0 and 18");
-  }
-}
 
 async function main() {
   const issuerKp = Keypair.fromSecret(reqEnv("ISSUER_SECRET"));

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Sub Rosa contributors
 export {
   APPRAISAL_ATTRIBUTE_KEYS,
+  APPRAISAL_CATEGORIES,
   APPRAISAL_MODEL,
   APPRAISAL_QUOTE_TTL_SECONDS,
   APPRAISAL_REQUEST_KEYS,
@@ -15,6 +16,7 @@ export {
   parseAppraisalRequest,
   AppraisalInputError,
   type Appraisal,
+  type AppraisalCategory,
   type AppraisalQuote,
   type AppraisalRequest,
   type AppraisalAttributes,
@@ -42,6 +44,7 @@ export {
   createPaidFetch,
   assertPaidRequestBodyAllowed,
   assertPaymentQuoteAllowed,
+  comparePaymentQuote,
   quoteAmountToStroops,
   paymentRequiredAmountToStroops,
   AppraisalResponseParseError,
@@ -50,7 +53,28 @@ export {
   type PaidClientConfig,
   type PaidResult,
   type AppraisalQuoteRefusalCode,
+  type QuoteComparison,
+  type QuoteComparisonMismatch,
 } from "./client.js";
+
+export {
+  CALIBRATION_ROUNDING_NOTE,
+  CALIBRATION_ROW_KEYS,
+  MAX_CALIBRATION_GROUP_LENGTH,
+  MAX_CALIBRATION_ID_LENGTH,
+  MAX_CALIBRATION_ROWS,
+  MAX_EXPECTED_USDC,
+  CalibrationInputError,
+  buildCalibrationReport,
+  formatCalibrationReportJson,
+  formatCalibrationReportText,
+  type CalibrationExclusion,
+  type CalibrationExclusionReason,
+  type CalibrationGroupSummary,
+  type CalibrationOverallSummary,
+  type CalibrationReport,
+  type CalibrationRowResult,
+} from "./calibration.js";
 
 export {
   APPRAISAL_BENCHMARK_VERSION,
@@ -72,3 +96,9 @@ export {
 } from "./benchmark.js";
 
 export type { SettleResponse } from "@x402/core/types";
+
+export {
+  sensitivityReport,
+  type SensitivityReport,
+  type SensitivityRow,
+} from "./sensitivity-report.js";
