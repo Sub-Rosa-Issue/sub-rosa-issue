@@ -7,6 +7,13 @@ import http from "node:http";
 import type { DrandClient } from "@sub-rosa/tlock";
 import { resolveTimeContext, systemClock, systemScheduler, systemTime } from "@sub-rosa/time";
 
+import type { PartialTimeContext } from "@sub-rosa/time";
+
+import {
+  buildQueueBacklogSummary,
+  type KeeperQueue,
+  type QueueBacklogSummary,
+} from "./queue.js";
 import type { StatusReader } from "./status.js";
 import { buildKeeperStatus, type BuildStatusSource } from "./status.js";
 
@@ -18,12 +25,30 @@ export interface StatusServerConfig {
   network: string;
   reader: StatusReader;
   drand: DrandClient;
-  storeRounds: () => import("./store.js").WatchedRound[];
+  storeRounds?: () => import("./store.js").WatchedRound[];
+  /** Optional read-only store source used when storeRounds is omitted. */
+  store?: Pick<import("./store.js").KeeperStore, "listRounds">;
+  /** Optional live queue used for the read-only backlog summary. */
+  queue?: KeeperQueue;
   settleIndicator?: (roundId: bigint) => import("./status.js").SettlementIndicator;
   /** Typed settlement-guard refusal for a round, if the guard held it back. */
   guardSkip?: (roundId: bigint) => import("./settlement-guard.js").GuardSkipRecord | null;
   epochMs?: number;
+  /** Injectable wall clock. Default: systemClock. */
+  time?: PartialTimeContext;
 }
+
+interface RouteSource extends BuildStatusSource {
+  readBacklog?: (collectedAt: string) => QueueBacklogSummary | undefined;
+}
+
+const AVAILABLE_ENDPOINTS = [
+  "GET /status",
+  "GET /status/backlog",
+  "GET /status/rounds/:id",
+  "GET /healthz",
+  "GET /status/health",
+];
 
 interface Route {
   method: string;
@@ -71,7 +96,7 @@ export function bigintReplacer(_k: string, v: unknown): unknown {
 // Health endpoints are intentionally lightweight: the deeper /status endpoint
 // performs per-round on-chain reads, but /healthz must always be cheap enough
 // to serve as a liveness probe without hammering RPC.
-function makeRoutes(src: BuildStatusSource): Route[] {
+function makeRoutes(src: RouteSource): Route[] {
   const baseSource = () => ({
     reader: src.reader,
     drand: src.drand,
@@ -81,6 +106,7 @@ function makeRoutes(src: BuildStatusSource): Route[] {
     epochMs: src.epochMs,
     settleIndicator: src.settleIndicator,
     guardSkip: src.guardSkip,
+    time: src.time,
   });
 
   return [
@@ -90,6 +116,42 @@ function makeRoutes(src: BuildStatusSource): Route[] {
       handler: async () => {
         const body = await buildKeeperStatus(baseSource());
         return { status: 200, body };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/status\/backlog\/?$/,
+      handler: async () => {
+        const { clock } = resolveTimeContext(systemTime, src.time);
+        const collectedAt = clock.toISOString();
+        try {
+          const summary = src.readBacklog?.(collectedAt);
+          if (!summary) {
+            return {
+              status: 503,
+              body: { available: false, error: "queue backlog unavailable" },
+            };
+          }
+          return {
+            status: 200,
+            body: {
+              available: true,
+              counts: summary.counts,
+              retryBuckets: summary.retryBuckets,
+              collectedAt: summary.collectedAt,
+            },
+          };
+        } catch (e) {
+          (src.logger ?? diagnostics).error(
+            "queue-backlog-unavailable",
+            "queue backlog unavailable:",
+            { error: normalizeError(e) },
+          );
+          return {
+            status: 503,
+            body: { available: false, error: "queue backlog unavailable" },
+          };
+        }
       },
     },
     {
@@ -135,7 +197,7 @@ function makeRoutes(src: BuildStatusSource): Route[] {
           status: 200,
           body: {
             service: "sub-rosa-keeper-status",
-            endpoints: ["GET /status", "GET /status/rounds/:id", "GET /healthz", "GET /status/health"],
+            endpoints: AVAILABLE_ENDPOINTS,
           },
         };
       },
@@ -182,17 +244,40 @@ function healthzHandler(
 export function createStatusHandler(config: StatusServerConfig): http.RequestListener {
   const host = config.host ?? process.env.KEEPER_STATUS_HOST ?? "127.0.0.1";
   const port = config.port ?? Number(process.env.KEEPER_STATUS_PORT ?? "8090");
+  const storeRounds =
+    config.storeRounds ?? (config.store ? () => config.store!.listRounds() : undefined);
 
-  const source: BuildStatusSource = {
+  const source: RouteSource = {
     logger: config.logger,
     reader: config.reader,
     drand: config.drand,
-    storeRounds: config.storeRounds,
+    storeRounds:
+      storeRounds ??
+      (() => {
+        throw new Error("keeper store unavailable");
+      }),
     contractId: config.contractId,
     network: config.network,
     settleIndicator: config.settleIndicator,
     guardSkip: config.guardSkip,
     epochMs: config.epochMs ?? systemClock.nowMs(),
+    time: config.time,
+    readBacklog: (collectedAt) => {
+      if (config.queue) {
+        return config.queue.getBacklogSummary({
+          contractId: config.contractId,
+          network: config.network,
+          collectedAt,
+        });
+      }
+      if (!storeRounds) return undefined;
+      return buildQueueBacklogSummary({
+        rounds: storeRounds(),
+        contractId: config.contractId,
+        network: config.network,
+        collectedAt,
+      });
+    },
   };
 
   const dynamic = makeRoutes(source);
@@ -212,12 +297,7 @@ export function createStatusHandler(config: StatusServerConfig): http.RequestLis
             error: "method not allowed",
             method: req.method ?? "UNKNOWN",
             allow: ["GET"],
-            available: [
-              "GET /status",
-              "GET /status/rounds/:id",
-              "GET /healthz",
-              "GET /status/health",
-            ],
+            available: AVAILABLE_ENDPOINTS,
           },
           { allow: "GET" },
         );
@@ -236,7 +316,7 @@ export function createStatusHandler(config: StatusServerConfig): http.RequestLis
         send(res, 404, {
           error: "not found",
           path: url.pathname,
-          available: ["GET /status", "GET /status/rounds/:id", "GET /healthz", "GET /status/health"],
+          available: AVAILABLE_ENDPOINTS,
         });
         return;
       }

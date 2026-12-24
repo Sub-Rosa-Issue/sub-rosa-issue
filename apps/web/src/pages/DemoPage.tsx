@@ -13,7 +13,7 @@ import { MandateCapLab } from "../components/MandateCapLab";
 import { ObserverView } from "../components/ObserverView";
 import { OutcomePanel } from "../components/OutcomePanel";
 import { SettlementRail } from "../components/SettlementRail";
-import { SettlementCard } from "../components/dashboard/SettlementCard";
+import { LiveSettlementCard } from "../components/dashboard/LiveSettlementCard";
 import type { UseCase, UseCaseId } from "../config/useCases";
 import { USE_CASES } from "../config/useCases";
 import { DEMO_TRACE } from "../demo/trace";
@@ -711,7 +711,8 @@ function LivePanel({
         })()
       ) : null}
 
-      <SettlementCard
+      <LiveSettlementCard
+        key={NETWORK + ":" + String(roundId)}
         live={live}
         network={NETWORK}
         roundId={roundId == null ? null : roundId.toString()}

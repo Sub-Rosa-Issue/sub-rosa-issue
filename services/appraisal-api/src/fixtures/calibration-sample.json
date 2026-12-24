@@ -1,0 +1,55 @@
+{
+  "rows": [
+    {
+      "id": "grant-42",
+      "group": "grant",
+      "expected": 121.42,
+      "request": {
+        "itemRef": "sub-rosa://grant/42",
+        "basePrice": 100,
+        "category": "grant",
+        "attributes": {
+          "quality": 80,
+          "demand": 60,
+          "scarcity": 40,
+          "risk": 20
+        }
+      }
+    },
+    {
+      "id": "spectrum-7",
+      "group": "spectrum",
+      "expected": 180,
+      "request": {
+        "itemRef": "sub-rosa://spectrum/7",
+        "basePrice": 200,
+        "category": "spectrum"
+      }
+    },
+    {
+      "id": "zero-baseline",
+      "group": "grant",
+      "expected": 0,
+      "request": {
+        "itemRef": "sub-rosa://grant/zero",
+        "basePrice": 100,
+        "category": "grant",
+        "attributes": {
+          "quality": 50,
+          "demand": 50,
+          "scarcity": 50,
+          "risk": 50
+        }
+      }
+    },
+    {
+      "id": "bad-base-price",
+      "expected": 50,
+      "request": {
+        "itemRef": "sub-rosa://grant/bad",
+        "basePrice": 0,
+        "category": "grant"
+      }
+    }
+  ]
+}
