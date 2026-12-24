@@ -269,6 +269,24 @@ The module exports `buildCalibrationReport`, `formatCalibrationReportText`, and
 `formatCalibrationReportJson` from `@sub-rosa/appraisal-api` for programmatic
 use.
 
+## Offline regression (`pnpm --filter @sub-rosa/appraisal-api regression`)
+
+`src/regression-cli.ts` runs an **offline** fixture-regression comparison: it re-appraises a bounded request set with the local `appraise()` model (no network, no payment, no x402 endpoints) and diffs each record against a previously recorded baseline fixture revision.
+
+```
+node --import tsx src/regression-cli.ts \
+  --requests requests.json --baseline baseline.json \
+  [--max-records 1000] [--fair-value-threshold 0.01] [--suggested-max-bid-threshold 0.01] \
+  [--output regression-summary.json]
+```
+
+- `--requests`: JSON `{ "requests": [...] }` or a bare array of appraisal requests.
+- `--baseline`: A JSON array of recorded outputs or a fixture with a `records` array (`{ itemRef, inputsHash, fairValue, suggestedMaxBid }`, see `src/fixtures/baseline-rev-1.json`).
+- `--max-records` (default 1000): hard cap on the request set; oversized sets fail with a clear error before any appraisal.
+- Thresholds are relative differences; default 1% for both `fairValue` and `suggestedMaxBid`. A difference at or below the threshold matches; above it is an output-only change.
+
+Each record is classified as exact match, output-only change, input-changed (inputs drift), duplicate (reported, never silently dropped), or missing in either direction. The JSON summary contains counts, per-item diffs, threshold metadata, duplicate/missing diagnostics, and `status`/`exitCode` (0 = pass, 1 = fail) for CI regression checks. See `src/regression.ts` for the API.
+
 ## Determinism
 
 The valuation is a pure function of `(itemRef, basePrice, category, attributes)`.
