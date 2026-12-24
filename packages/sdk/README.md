@@ -215,6 +215,44 @@ const report = await runMainnetReadiness(
 Readiness never needs a secret key: the client is read-only and balance checks
 take public keys (`OPERATOR_PUBLIC_KEY`, `KEEPER_PUBLIC_KEY`, `BIDDER_PUBLIC_KEY`).
 
+## Dry-run resource budget
+
+`evaluatePreflightBudget` turns one `evaluatePreflight` result into a typed
+budget report. Fees stay in stroops (`bigint`), resource counters stay in their
+own units, and every line carries `observed`, `threshold`, `headroom`, and a
+stable `reason` code. `total_fee` is the assembled transaction fee, which already
+contains the resource fee. A measurement the simulation did not return is `null`
+with `measurement_missing`; a measured zero stays `0`. The function is pure and
+never builds, signs, or submits a transaction.
+
+```ts
+import { evaluatePreflightBudget } from "@sub-rosa/sdk";
+
+const preflight = await client.preflightCommit({
+  roundId: 1,
+  sealed: { commitment, ciphertext, auditorBlob, sealRound },
+  escrow: 1_000_000n,
+});
+
+const budget = evaluatePreflightBudget(preflight, {
+  totalFeeStroops: 30_000n,
+  instructions: 200_000,
+  readWriteEntries: 0,
+});
+
+budget.lines.find((line) => line.resource === "instructions");
+// {
+//   resource: "instructions",
+//   unit: "instructions",
+//   observed: 150000,
+//   threshold: 200000,
+//   headroom: 50000,
+//   reason: "within_budget"
+// }
+
+budget.withinBudget; // false when any supplied threshold is exceeded
+```
+
 ## Commands
 
 ```bash
@@ -322,3 +360,146 @@ usage errors exit 2.
 (`1048576` bytes / 1 MiB, configurable via `maxResponseBytes`) before JSON
 parsing, aborting oversized streams early and throwing
 `StatusResponseTooLargeError` while preserving the configured `timeoutMs`.
+
+### Round deadlines
+
+`nextKeeperRoundDeadline` selects the commit or reveal deadline from one
+`KeeperRoundStatusView` snapshot. Pass the current Unix time in seconds so the
+result is deterministic. A deadline before that time is reported as `overdue`,
+independently of `revealReady` (which reflects beacon readiness). The contract
+still accepts a call at the deadline second, so that second is reported as a
+`deadline` with `remainingSeconds: 0`:
+
+```ts
+import { nextKeeperRoundDeadline, type KeeperRoundStatusView } from "@sub-rosa/sdk";
+
+function status(
+  roundId: string,
+  state: KeeperRoundStatusView["status"],
+  commitDeadline: number | null,
+  revealDeadline: number | null,
+  revealReady = false,
+): KeeperRoundStatusView {
+  return {
+    roundId, status: state, phase: state === "Open" ? "stale-open" : "complete",
+    nextAction: "none", commitDeadline, revealDeadline, revealRound: null,
+    revealReady, commitClosed: false, revealWindowOpen: false, voidableAfter: null,
+    bidderCount: null, revealedCount: null, winner: null, winningValue: null,
+    clearingRule: null, settlement: "none", lastKeeperAction: null, lastError: null,
+    retryCount: 0, updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+const nowSeconds = 1_800_000_000;
+const rounds: KeeperRoundStatusView[] = [
+  status("17", "Open", nowSeconds + 90, nowSeconds + 900),
+  status("18", "Revealing", nowSeconds - 5, nowSeconds - 1),
+  status("19", "Settled", nowSeconds - 10, nowSeconds - 2),
+];
+const schedule = rounds.map((round) => {
+  const deadline = nextKeeperRoundDeadline(round, nowSeconds);
+  return deadline.kind === "deadline" || deadline.kind === "overdue"
+    ? { roundId: round.roundId, kind: deadline.kind, phase: deadline.phase,
+        remainingSeconds: deadline.remainingSeconds, revealReady: deadline.revealReady }
+    : { roundId: round.roundId, kind: deadline.kind };
+});
+console.log(schedule);
+// [{ roundId: "17", kind: "deadline", phase: "commit", remainingSeconds: 90, revealReady: false },
+//  { roundId: "18", kind: "overdue", phase: "reveal", remainingSeconds: 0, revealReady: false },
+//  { roundId: "19", kind: "terminal" }]
+```
+
+### Paginated receipt events
+
+`createReceiptEventIterator` accepts a cursor-based page fetcher, deduplicates
+overlapping records by their stable source ID, and sorts the normalized result
+by ledger then ID. Identical repeats are counted; a repeated ID with a changed
+payload or a cursor cycle throws. Call `cancel()` (or pass an `AbortSignal`) to
+stop a pending fetch. A configured limit is reported in `summary` instead of
+being presented as a complete result:
+
+```ts
+import { createReceiptEventIterator } from "@sub-rosa/sdk";
+
+const pages = [
+  { events: [{ id: "e1", ledger: 10, payload: "created" }],
+    nextCursor: "page-2", hasMore: true },
+  { events: [{ id: "e1", ledger: 10, payload: "created" },
+      { id: "e2", ledger: 11, payload: "commit" }],
+    nextCursor: null, hasMore: false },
+];
+let pageIndex = 0;
+const events = createReceiptEventIterator(async () => pages[pageIndex++]!, {
+  maxPages: 100,
+  maxEvents: 5_000,
+});
+
+for await (const event of events) console.log(event.payload);
+console.log(events.summary);
+// created
+// commit
+// { complete: true, stopReason: null, pagesRead: 2, eventsRead: 3,
+//   eventsYielded: 2, identicalDuplicates: 1 }
+```
+
+## Error diagnostics
+
+Use `formatSubRosaError(error)` to map contract, preflight, configuration,
+network, transaction, and transport errors to one stable public shape. Unknown
+errors and unmapped contract codes fall back to `category: "unknown"`. The
+original error chain stays available locally on the non-enumerable `cause`
+property. Serialized output (`JSON.stringify` or `serializeDiagnostic`) only
+contains allow-listed fields and redacts secret keys, URL credentials, and
+authorization values.
+
+Both client flows format errors the same way:
+
+```ts
+import {
+  formatSubRosaError,
+  serializeDiagnostic,
+  SubRosaClient,
+} from "@sub-rosa/sdk";
+
+// Flow 1: preflight failures carry a diagnostic beside the typed error.
+const preflight = await client.preflightSettle(1n);
+if (!preflight.ok) {
+  console.log(JSON.stringify(preflight.diagnostic, null, 2));
+}
+
+// Flow 2: thrown submission errors use the same formatter.
+try {
+  await client.settle(1n);
+} catch (error) {
+  const diagnostic = formatSubRosaError(error); // or client.formatError(error)
+  console.log(JSON.stringify(serializeDiagnostic(diagnostic), null, 2));
+}
+```
+
+Reproducible example with expected output:
+
+```ts
+import { formatSubRosaError, SubRosaPreflightError } from "@sub-rosa/sdk";
+
+const error = new SubRosaPreflightError({
+  kind: "contract_error",
+  operation: "settle",
+  message: "Contract rejected call: NotCleared",
+  contractErrorCode: 17,
+  contractErrorMessage: "NotCleared",
+});
+
+console.log(JSON.stringify(formatSubRosaError(error), null, 2));
+```
+
+```json
+{
+  "category": "contract_error",
+  "code": "CONTRACT_NOT_CLEARED",
+  "name": "SubRosaPreflightError",
+  "message": "Contract rejected call: NotCleared",
+  "retryable": true,
+  "operation": "settle",
+  "contractErrorCode": 17,
+  "contractErrorMessage": "NotCleared"
+}
+```

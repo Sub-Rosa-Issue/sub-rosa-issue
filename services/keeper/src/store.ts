@@ -6,6 +6,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { randomUUID } from "node:crypto";
 import { systemClock, type Clock } from "@sub-rosa/time";
+import type { KeeperDryRunPhase } from "./dry-run.js";
 
 export interface WatchedRound {
   roundId: string;
@@ -95,7 +96,7 @@ function leaseKey(scope: LeaseScope, roundId: string): string {
  * network matches anything, so a lease recorded without scope information
  * still blocks every claim for that round.
  */
-function scopesOverlap(a: LeaseScope, b: LeaseScope): boolean {
+export function scopesOverlap(a: LeaseScope, b: LeaseScope): boolean {
   const contractOverlap =
     a.contractId === undefined ||
     b.contractId === undefined ||
@@ -173,6 +174,165 @@ export function normalizeRoundId(roundId: RoundIdInput): string {
 
 let writeSequence = 0;
 
+/** One round record as read from a saved store, with its source position. */
+export interface StoredRoundRecord {
+  readonly round: WatchedRound;
+  readonly sourceIndex: number;
+}
+
+/** Read-only view of a saved keeper store. */
+export interface StoreSnapshot {
+  readonly rounds: StoredRoundRecord[];
+  readonly leases: RoundLease[];
+}
+
+/**
+ * Extract top-level member keys of a JSON object property in source order.
+ * `Object.entries` reorders integer-like keys, so read-only inspection scans
+ * the raw text to keep the saved ordering for tied records.
+ */
+function readObjectKeyOrder(content: string, property: string): string[] {
+  const match = new RegExp(`"${property}"\\s*:\\s*\\{`).exec(content);
+  if (!match) return [];
+  let i = match.index + match[0].length;
+  let depth = 1;
+  let expectingKey = true;
+  const keys: string[] = [];
+  while (i < content.length && depth > 0) {
+    const ch = content[i];
+    if (ch === '"') {
+      const start = i;
+      i += 1;
+      while (i < content.length) {
+        if (content[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (content[i] === '"') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      if (depth === 1 && expectingKey) {
+        try {
+          keys.push(JSON.parse(content.slice(start, i)) as string);
+        } catch {
+          // Ignore malformed key text; JSON.parse already validated the object.
+        }
+        expectingKey = false;
+      }
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      depth -= 1;
+      i += 1;
+      if (depth === 1) expectingKey = true;
+      continue;
+    }
+    if (ch === "," && depth === 1) {
+      expectingKey = true;
+    }
+    i += 1;
+  }
+  return keys;
+}
+
+/**
+ * Read a saved store without writing to it.
+ *
+ * Unlike `new KeeperStore()`, this never creates directories, backs up
+ * corrupted files, or rewrites the store. Entries keep their source order;
+ * malformed entries are dropped instead of repaired. Valid entries that
+ * normalize to the same round id stay as separate records so callers can
+ * preserve source ordering for ties.
+ */
+export function readStoreSnapshot(
+  storePath?: string,
+  logger: Logger = diagnostics,
+): StoreSnapshot {
+  const pathToRead =
+    storePath || process.env.KEEPER_STORE_PATH || ".keeper-store.json";
+  let content: string;
+  try {
+    if (!fs.existsSync(pathToRead)) return { rounds: [], leases: [] };
+    content = fs.readFileSync(pathToRead, "utf-8");
+  } catch (e) {
+    logger.warn(
+      "store-snapshot-read-failed",
+      `[Store] Could not read ${pathToRead} for read-only inspection: ${normalizeError(e).message}`,
+    );
+    return { rounds: [], leases: [] };
+  }
+  if (!content.trim()) return { rounds: [], leases: [] };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch (e) {
+    logger.warn(
+      "store-snapshot-parse-failed",
+      `[Store] Could not parse ${pathToRead} for read-only inspection: ${normalizeError(e).message}`,
+    );
+    return { rounds: [], leases: [] };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { rounds: [], leases: [] };
+  }
+  const data = parsed as Partial<StoreData>;
+  const rounds: StoredRoundRecord[] = [];
+  if (data.rounds && typeof data.rounds === "object" && !Array.isArray(data.rounds)) {
+    const roundsObject = data.rounds as Record<string, unknown>;
+    const sourceKeys = readObjectKeyOrder(content, "rounds");
+    const orderedKeys = [
+      ...sourceKeys.filter((key) =>
+        Object.prototype.hasOwnProperty.call(roundsObject, key),
+      ),
+      ...Object.keys(roundsObject).filter((key) => !sourceKeys.includes(key)),
+    ];
+    let sourceIndex = 0;
+    for (const key of orderedKeys) {
+      const value = roundsObject[key];
+      const index = sourceIndex++;
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        logger.warn(
+          "store-snapshot-dropping-malformed-round",
+          `[Store] Dropping malformed stored round entry ${key} during read-only inspection`,
+        );
+        continue;
+      }
+      const stored = value as Partial<WatchedRound>;
+      let id: string;
+      try {
+        id = normalizeRoundId(stored.roundId ?? key);
+      } catch {
+        logger.warn(
+          "store-snapshot-dropping-malformed-round-2",
+          `[Store] Dropping stored round entry ${key} during read-only inspection: invalid round id ${JSON.stringify(stored.roundId ?? key)}`,
+        );
+        continue;
+      }
+      rounds.push({
+        round: { ...stored, roundId: id } as WatchedRound,
+        sourceIndex: index,
+      });
+    }
+  }
+  const leases: RoundLease[] = [];
+  if (data.leases && typeof data.leases === "object" && !Array.isArray(data.leases)) {
+    for (const [key, value] of Object.entries(data.leases)) {
+      const lease = normalizeLease(value, key, logger);
+      if (lease) leases.push(lease);
+    }
+  }
+  return { rounds, leases };
+}
+
 /**
  * Read stored rounds without mutating the store file. Unlike `KeeperStore`,
  * a corrupt file is left in place and never renamed. Used by read-only CLI
@@ -182,49 +342,9 @@ export function readStoredRounds(
   storePath: string = process.env.KEEPER_STORE_PATH || DEFAULT_STORE_PATH,
   logger: Logger = diagnostics,
 ): WatchedRound[] {
-  let content: string;
-  try {
-    content = fs.readFileSync(storePath, "utf-8");
-  } catch {
-    return [];
-  }
-  if (!content.trim()) return [];
-  let parsed: Partial<StoreData>;
-  try {
-    parsed = JSON.parse(content) as Partial<StoreData>;
-  } catch (e) {
-    logger.warn(
-      "store-failed-to-parse-read-only",
-      `[Store] Failed to parse ${storePath}: ${normalizeError(e).message}`,
-    );
-    return [];
-  }
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    !parsed.rounds ||
-    typeof parsed.rounds !== "object" ||
-    Array.isArray(parsed.rounds)
-  ) {
-    return [];
-  }
-  const rounds: WatchedRound[] = [];
-  for (const [key, value] of Object.entries(parsed.rounds)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      logger.warn("store-dropping-malformed-stored-round-entry-read-only", `[Store] Dropping malformed stored round entry ${key}: expected an object`);
-      continue;
-    }
-    const stored = value as Partial<WatchedRound>;
-    let id: string;
-    try {
-      id = normalizeRoundId(stored.roundId ?? key);
-    } catch {
-      logger.warn("store-dropping-malformed-stored-round-entry-read-only-2", `[Store] Dropping malformed stored round entry ${key}: non-numeric or invalid round id ${JSON.stringify(stored.roundId ?? key)}`);
-      continue;
-    }
-    rounds.push({ ...stored, roundId: id } as WatchedRound);
-  }
-  return rounds.sort((a, b) => compareRoundIds(a.roundId, b.roundId));
+  return readStoreSnapshot(storePath, logger)
+    .rounds.map((record) => record.round)
+    .sort((a, b) => compareRoundIds(a.roundId, b.roundId));
 }
 
 export class KeeperStore {

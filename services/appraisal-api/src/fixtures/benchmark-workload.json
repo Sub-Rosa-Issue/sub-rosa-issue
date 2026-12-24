@@ -1,0 +1,49 @@
+{
+  "groups": [
+    {
+      "name": "grant",
+      "requests": [
+        {
+          "itemRef": "sub-rosa://grant/42",
+          "basePrice": 100,
+          "category": "grant",
+          "attributes": { "quality": 80, "demand": 60, "scarcity": 40, "risk": 20 }
+        },
+        {
+          "itemRef": "sub-rosa://grant/43",
+          "basePrice": 250,
+          "category": "grant",
+          "attributes": { "quality": 55, "demand": 70 }
+        }
+      ]
+    },
+    {
+      "name": "spectrum",
+      "requests": [
+        {
+          "itemRef": "sub-rosa://spectrum/band-a",
+          "basePrice": 1200,
+          "category": "spectrum",
+          "attributes": { "quality": 95, "demand": 90, "scarcity": 100, "risk": 15 }
+        },
+        {
+          "itemRef": "sub-rosa://spectrum/band-b",
+          "basePrice": 800,
+          "category": "spectrum",
+          "attributes": { "quality": 40, "demand": 35, "scarcity": 90, "risk": 60 }
+        }
+      ]
+    },
+    {
+      "name": "collectible",
+      "requests": [
+        {
+          "itemRef": "sub-rosa://collectible/7",
+          "basePrice": 60,
+          "category": "collectible",
+          "attributes": { "quality": 100, "demand": 100, "scarcity": 100, "risk": 0 }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "default-attributes",
+      "title": "Default attribute scores",
+      "description": "Omitting scores applies 50 to quality, demand, scarcity, and risk.",
+      "request": {
+        "itemRef": "example://default-attributes",
+        "basePrice": 100
+      }
+    },
+    {
+      "id": "quality-only",
+      "title": "Higher quality",
+      "description": "Changes only quality from the default score.",
+      "request": {
+        "itemRef": "example://quality-only",
+        "basePrice": 100,
+        "attributes": {
+          "quality": 80
+        }
+      }
+    },
+    {
+      "id": "demand-only",
+      "title": "Higher demand",
+      "description": "Changes only demand from the default score.",
+      "request": {
+        "itemRef": "example://demand-only",
+        "basePrice": 100,
+        "attributes": {
+          "demand": 80
+        }
+      }
+    },
+    {
+      "id": "scarcity-only",
+      "title": "Higher scarcity",
+      "description": "Changes only scarcity from the default score.",
+      "request": {
+        "itemRef": "example://scarcity-only",
+        "basePrice": 100,
+        "attributes": {
+          "scarcity": 80
+        }
+      }
+    },
+    {
+      "id": "risk-only",
+      "title": "Higher risk",
+      "description": "Changes only risk from the default score.",
+      "request": {
+        "itemRef": "example://risk-only",
+        "basePrice": 100,
+        "attributes": {
+          "risk": 80
+        }
+      }
+    },
+    {
+      "id": "minimum-scores",
+      "title": "Minimum attribute boundaries",
+      "description": "All supported scores at the inclusive lower bound.",
+      "request": {
+        "itemRef": "example://minimum-scores",
+        "basePrice": 100,
+        "attributes": {
+          "quality": 0,
+          "demand": 0,
+          "scarcity": 0,
+          "risk": 0
+        }
+      }
+    },
+    {
+      "id": "maximum-scores",
+      "title": "Maximum attribute boundaries",
+      "description": "All supported scores at the inclusive upper bound.",
+      "request": {
+        "itemRef": "example://maximum-scores",
+        "basePrice": 100,
+        "attributes": {
+          "quality": 100,
+          "demand": 100,
+          "scarcity": 100,
+          "risk": 100
+        }
+      }
+    },
+    {
+      "id": "category-grant",
+      "title": "Grant category",
+      "description": "Uses the grant category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-grant",
+        "basePrice": 100,
+        "category": "grant"
+      }
+    },
+    {
+      "id": "category-rfp",
+      "title": "RFP category",
+      "description": "Uses the RFP category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-rfp",
+        "basePrice": 100,
+        "category": "rfp"
+      }
+    },
+    {
+      "id": "category-bounty",
+      "title": "Bounty category",
+      "description": "Uses the bounty category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-bounty",
+        "basePrice": 100,
+        "category": "bounty"
+      }
+    },
+    {
+      "id": "category-spectrum",
+      "title": "Spectrum category",
+      "description": "Uses the spectrum category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-spectrum",
+        "basePrice": 100,
+        "category": "spectrum"
+      }
+    },
+    {
+      "id": "category-procurement",
+      "title": "Procurement category",
+      "description": "Uses the procurement category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-procurement",
+        "basePrice": 100,
+        "category": "procurement"
+      }
+    },
+    {
+      "id": "category-collectible",
+      "title": "Collectible category",
+      "description": "Uses the collectible category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-collectible",
+        "basePrice": 100,
+        "category": "collectible"
+      }
+    }
+  ]
+}

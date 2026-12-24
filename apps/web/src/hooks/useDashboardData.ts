@@ -5,7 +5,7 @@ import type { DashboardData } from "../dashboard/types";
 import type { DashboardSnapshot } from "@sub-rosa/sdk";
 import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
 import { assertDashboardData } from "../dashboard/fixture-health-check";
-import { buildDashboardSnapshot } from "../dashboard/snapshot";
+import { buildDashboardSnapshot, type DashboardDataSource } from "../dashboard/snapshot";
 import {
   DASHBOARD_STALE_THRESHOLD_MS,
   FRESHNESS_AGE_TICK_MS,
@@ -29,9 +29,16 @@ export interface UseDashboardDataResult {
   data: DashboardData | null;
   snapshot: DashboardSnapshot | null;
   freshness: DashboardFreshness | null;
+  source: DashboardDataSource;
   loading: boolean;
+  /**
+   * Message from the most recent failure, held until a refresh succeeds. With
+   * `data` present it describes an outage; without it, the initial load failed.
+   */
   error: string | null;
   stale: boolean;
+  /** Age of `data` in ms, or null when there is no usable timestamp. */
+  ageMs: number | null;
   refetch: () => void;
 }
 
@@ -59,6 +66,13 @@ export function isStale(fetchedAt: string | null | undefined, nowMs: number): bo
   return nowMs - fetchedTime > STALE_THRESHOLD_MS;
 }
 
+/** Age of data fetched at `fetchedAt`, or null when the timestamp is unusable. */
+export function dataAgeMs(fetchedAt: string, nowMs: number): number | null {
+  const fetchedTime = Date.parse(fetchedAt);
+  // A server clock slightly ahead of ours must not produce a negative age.
+  return Number.isFinite(fetchedTime) ? Math.max(0, nowMs - fetchedTime) : null;
+}
+
 export interface UseDashboardDataOptions {
   /** Explicit endpoint override. Defaults to VITE_DASHBOARD_ENDPOINT. */
   endpoint?: string | null;
@@ -79,7 +93,7 @@ export function useDashboardData(
   const source = useFixture ? "fixture" : "live";
 
   const [state, setState] = useState<
-    Omit<UseDashboardDataResult, "snapshot" | "freshness" | "refetch">
+    Omit<UseDashboardDataResult, "snapshot" | "freshness" | "source" | "ageMs" | "refetch">
   >(() => ({
     data: null,
     loading: true,
@@ -105,7 +119,7 @@ export function useDashboardData(
       return;
     }
 
-    setState((s) => ({ ...s, loading: true, error: null }));
+    setState((s) => ({ ...s, loading: true }));
 
     try {
       const response = await fetch(endpoint!);
@@ -364,6 +378,8 @@ export function useDashboardData(
     ...state,
     snapshot,
     freshness,
+    source,
+    ageMs: state.data && dataAgeMs(state.data.meta.fetchedAt, ageNowMs),
     refetch: fetchData,
   };
 }

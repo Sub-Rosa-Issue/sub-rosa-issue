@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Sub Rosa contributors
 export {
   APPRAISAL_ATTRIBUTE_KEYS,
+  APPRAISAL_CATEGORIES,
   APPRAISAL_MODEL,
   APPRAISAL_QUOTE_TTL_SECONDS,
   APPRAISAL_REQUEST_KEYS,
@@ -15,6 +16,7 @@ export {
   parseAppraisalRequest,
   AppraisalInputError,
   type Appraisal,
+  type AppraisalCategory,
   type AppraisalQuote,
   type AppraisalRequest,
   type AppraisalAttributes,
@@ -42,6 +44,7 @@ export {
   createPaidFetch,
   assertPaidRequestBodyAllowed,
   assertPaymentQuoteAllowed,
+  comparePaymentQuote,
   quoteAmountToStroops,
   paymentRequiredAmountToStroops,
   AppraisalResponseParseError,
@@ -50,6 +53,8 @@ export {
   type PaidClientConfig,
   type PaidResult,
   type AppraisalQuoteRefusalCode,
+  type QuoteComparison,
+  type QuoteComparisonMismatch,
 } from "./client.js";
 
 export {
@@ -70,6 +75,25 @@ export {
   type CalibrationReport,
   type CalibrationRowResult,
 } from "./calibration.js";
+
+export {
+  APPRAISAL_BENCHMARK_VERSION,
+  DEFAULT_BENCHMARK_MEASURED_RUNS,
+  DEFAULT_BENCHMARK_WARMUP_RUNS,
+  MAX_BENCHMARK_GROUPS,
+  MAX_BENCHMARK_MEASURED_RUNS,
+  MAX_BENCHMARK_REQUESTS_PER_GROUP,
+  MAX_BENCHMARK_WARMUP_RUNS,
+  AppraisalBenchmarkError,
+  benchmarkPercentile,
+  runAppraisalBenchmark,
+  type AppraisalBenchmarkGroup,
+  type AppraisalBenchmarkGroupReport,
+  type AppraisalBenchmarkOptions,
+  type AppraisalBenchmarkReport,
+  type BenchmarkFailure,
+  type BenchmarkTimingSummary,
+} from "./benchmark.js";
 
 export type { SettleResponse } from "@x402/core/types";
 

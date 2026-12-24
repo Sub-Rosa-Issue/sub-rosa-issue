@@ -15,6 +15,7 @@ pnpm --filter @sub-rosa/keeper run watch
 | Command | Purpose |
 |---------|---------|
 | `npm run start` | One-shot keep: open + reveal a single round |
+| `npm run forecast` | Read-only forecast of upcoming commit, reveal and void deadlines |
 | `npm run watch` | Long-running watch mode (poll + act on in-flight rounds) |
 | `npm run serve` | Watch mode **plus** the status HTTP API in one process |
 | `npm run queue add N` | Add a round to the persisted watch queue |
@@ -24,6 +25,43 @@ pnpm --filter @sub-rosa/keeper run watch
 | `npm run queue claim N` | Take the exclusive lease on a round |
 | `npm run queue release N` | Give back a lease this owner holds |
 | `npm run queue reconcile` | Read-only report of where the saved queue and the checkpoint disagree |
+| `npm run queue inspect-work N` | Read-only listing of stored work for a round, several rounds, or `all` |
+
+## Deadline forecast
+
+`npm run forecast` is a strictly read-only operator view built from the same
+status snapshot the HTTP API serves. It reads the persisted store and on-chain
+round state, then groups upcoming commit, reveal and void deadlines by urgency.
+It never signs, submits or schedules anything, and it does not require
+`KEEPER_SECRET`.
+
+```bash
+# Default 24-hour look-ahead, human-readable
+ROUND_CONTRACT_ID=C... npm run forecast
+
+# Custom look-ahead window and JSON output
+ROUND_CONTRACT_ID=C... npm run forecast -- --lookahead 3600 --json
+
+# Equivalent direct invocation
+ROUND_CONTRACT_ID=C... node --import tsx src/run.ts --deadlines --lookahead 3600
+```
+
+| Group | Meaning |
+|-------|---------|
+| `overdue` | Deadline is earlier than now |
+| `imminent` | Deadline is within 15 minutes (`DEADLINE_IMMINENT_SECONDS`) |
+| `soon` | Deadline is within 1 hour (`DEADLINE_SOON_SECONDS`) |
+| `upcoming` | Deadline is inside the look-ahead window but later than `soon` |
+| `unavailable` | The status snapshot could not provide that deadline |
+
+Settled and Voided rounds are excluded. A deadline exactly at
+`now + look-ahead` is included. Entries inside a group sort by deadline, then by
+exact round id (numeric, so `9` precedes `10`), then commit → reveal → void.
+`--json` prints the same structure as stable JSON.
+
+| Env var | Default | Description |
+|---------|---------|-------------|
+| `KEEPER_DEADLINE_LOOKAHEAD_SECONDS` | `86400` | Default forecast look-ahead window; `--lookahead` overrides it |
 
 ## Status HTTP API
 
@@ -340,6 +378,101 @@ reconcile` treat it as an empty checkpoint without creating it: progress reports
 the rounds with `insufficient evidence`, and reconcile lists the queue rounds as
 `missing-checkpoint` in `missingCounterparts` (exit `0` when the queue is also
 empty, exit `1` when there are discrepancies).
+
+## Offline inspection of queued work by round
+
+Operators can inspect the jobs associated with one round (or a comma-separated
+selection of rounds, or `all`) without starting a keeper. `inspect-work` reads the
+saved store in read-only mode: it never creates, rewrites, or backs up the file,
+even when the store is corrupted. The round selection is validated, records are
+ordered by round id (numeric ascending) with source order kept for ties, and
+matching work is grouped by next `step` and queue `state`. Retry metadata
+(`retry.count`, `retry.lastError`, `retry.lastAction`) and lease details are
+shown where the store has them. A lease is shown only when its contract and
+network match the round, under the same rules `claim` uses.
+
+```bash
+# Human-readable output
+KEEPER_STORE_PATH=.keeper-store.json npm run queue inspect-work 42
+
+# Paged JSON with stable continuation
+npm run queue inspect-work 42,43 --limit 20 --json
+npm run queue inspect-work 42,43 --limit 20 --json --cursor <nextCursor>
+
+# Inspect every stored round
+npm run queue inspect-work all --json
+```
+
+A selection with no matching records returns an explicit empty result
+(`"empty": true`, `total: 0`, `nextCursor: null`; text output says
+`No queued work found ...`). An invalid round id, empty selection, unknown
+option, bad limit, or cursor from another selection exits with status `1`.
+
+Reproducible example. Given this `.keeper-store.json`:
+
+```json
+{
+  "rounds": {
+    "42": {
+      "roundId": "42",
+      "contractId": "CAPTODE...",
+      "network": "Test SDF Network ; September 2015",
+      "lastStatus": "Open",
+      "phase": "awaiting-drand",
+      "queueStatus": "queued",
+      "retryCount": 1,
+      "lastError": "rpc timeout",
+      "lastAction": "opened"
+    }
+  }
+}
+```
+
+Running:
+
+```bash
+KEEPER_STORE_PATH=.keeper-store.json npm run queue inspect-work 42 --json
+```
+
+prints:
+
+```json
+{
+  "selection": {
+    "rounds": [
+      "42"
+    ]
+  },
+  "total": 1,
+  "count": 1,
+  "empty": false,
+  "groups": [
+    {
+      "step": "open-reveal",
+      "state": "queued",
+      "count": 1,
+      "items": [
+        {
+          "roundId": "42",
+          "contractId": "CAPTODE...",
+          "network": "Test SDF Network ; September 2015",
+          "step": "open-reveal",
+          "state": "queued",
+          "status": "Open",
+          "retry": {
+            "count": 1,
+            "lastError": "rpc timeout",
+            "lastAction": "opened"
+          },
+          "lease": null,
+          "sourceIndex": 0
+        }
+      ]
+    }
+  ],
+  "nextCursor": null
+}
+```
 
 ## Exclusive round leases
 

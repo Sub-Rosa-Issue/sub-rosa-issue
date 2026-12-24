@@ -13,6 +13,7 @@ import {
   isKeeperRoundSettlementPending,
   isKeeperRoundTerminal,
   isTerminalRoundStatus,
+  nextKeeperRoundDeadline,
   roundStatusLabel,
 } from "./round-status.js";
 
@@ -120,5 +121,70 @@ describe("keeper round view helpers", () => {
     assert.equal(isKeeperRoundSettlementPending(viewFor("Cleared", "submitted")), true);
     assert.equal(isKeeperRoundSettlementPending(viewFor("Cleared", "none")), false);
     assert.equal(isKeeperRoundSettlementPending(viewFor("Settled", "terminal")), false);
+  });
+
+  it("uses the supplied time and keeps the exact deadline second open", () => {
+    const open = {
+      ...viewFor("Open"),
+      commitDeadline: 100,
+    };
+    assert.deepEqual(nextKeeperRoundDeadline(open, 99), {
+      kind: "deadline",
+      phase: "commit",
+      deadline: 100,
+      remainingSeconds: 1,
+      revealReady: false,
+    });
+    assert.deepEqual(nextKeeperRoundDeadline(open, 100), {
+      kind: "deadline",
+      phase: "commit",
+      deadline: 100,
+      remainingSeconds: 0,
+      revealReady: false,
+    });
+    assert.deepEqual(nextKeeperRoundDeadline(open, 101), {
+      kind: "overdue",
+      phase: "commit",
+      deadline: 100,
+      remainingSeconds: 0,
+      revealReady: false,
+    });
+  });
+
+  it("keeps a late reveal deadline distinct from drand readiness", () => {
+    const revealing = {
+      ...viewFor("Revealing"),
+      revealDeadline: 100,
+      revealReady: false,
+    };
+    assert.deepEqual(nextKeeperRoundDeadline(revealing, 101), {
+      kind: "overdue",
+      phase: "reveal",
+      deadline: 100,
+      remainingSeconds: 0,
+      revealReady: false,
+    });
+  });
+
+  it("reports missing deadlines and terminal rounds explicitly", () => {
+    assert.deepEqual(nextKeeperRoundDeadline(viewFor("Open"), 10), {
+      kind: "missing-deadline",
+      phase: "commit",
+      remainingSeconds: null,
+      revealReady: false,
+    });
+    assert.deepEqual(
+      nextKeeperRoundDeadline(
+        { ...viewFor("Settled"), commitDeadline: 1, revealDeadline: 2 },
+        100,
+      ),
+      {
+        kind: "terminal",
+        status: "Settled",
+        remainingSeconds: null,
+        revealReady: false,
+      },
+    );
+    assert.equal(nextKeeperRoundDeadline(viewFor("Cleared"), 100).kind, "no-deadline");
   });
 });

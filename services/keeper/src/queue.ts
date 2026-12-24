@@ -15,13 +15,19 @@ import {
   DEFAULT_STORE_PATH,
   KeeperStore,
   normalizeRoundId,
-  compareRoundIds,
   parseLeaseMs,
+  compareRoundIds,
   readStoredRounds,
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
 import { runReconcileCli } from "./reconcile.js";
+import {
+  KeeperQueueQueryError,
+  formatQueuedWorkJson,
+  formatQueuedWorkText,
+  inspectQueuedWork,
+} from "./queue-inspect.js";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
 
@@ -133,6 +139,94 @@ export function buildQueueBacklogSummary(
 }
 
 /**
+ * Stable reason a round is, or is not, in the active queue. Used by both the
+ * queue's own inclusion rules and the read-only inspection command, so the
+ * two can never drift apart.
+ */
+export type RoundQueueReason =
+  | "NOT_FOUND"
+  | "TERMINAL"
+  | "WRONG_CONTRACT"
+  | "WRONG_NETWORK"
+  | "IN_FLIGHT"
+  | "ACTIVE";
+
+export interface RoundQueueClassification {
+  roundId: string;
+  reason: RoundQueueReason;
+  /** Persisted round status, absent when there is no stored record at all. */
+  persistedStatus?: string;
+  queueStatus?: WatchedRound["queueStatus"];
+  contractId?: string;
+  network?: string;
+  /** Actual membership in the in-memory queue, checked independently of `reason`. */
+  queued: boolean;
+}
+
+/**
+ * Classify why a round is, or is not, eligible for the active queue. Reads
+ * the store and the queue's in-memory membership but never mutates either,
+ * so it is safe to call for inspection as well as for the queue's own
+ * inclusion decisions.
+ */
+export function classifyRoundQueueMembership(
+  store: KeeperStore,
+  queue: Pick<KeeperQueue, "isQueued" | "isInFlight">,
+  roundId: RoundIdInput,
+  options: KeeperQueueOptions = {},
+): RoundQueueClassification {
+  const id = normalizeRoundId(roundId);
+  const round = store.getRound(id);
+  const queued = queue.isQueued(id);
+
+  if (!round) {
+    return { roundId: id, reason: "NOT_FOUND", queued };
+  }
+
+  const base = {
+    roundId: id,
+    persistedStatus: round.lastStatus,
+    queueStatus: round.queueStatus,
+    contractId: round.contractId,
+    network: round.network,
+  };
+
+  if (round.lastStatus === "Settled" || round.lastStatus === "Voided") {
+    return { ...base, reason: "TERMINAL", queued };
+  }
+  if (options.contractId && round.contractId && round.contractId !== options.contractId) {
+    return { ...base, reason: "WRONG_CONTRACT", queued };
+  }
+  if (options.network && round.network && round.network !== options.network) {
+    return { ...base, reason: "WRONG_NETWORK", queued };
+  }
+  if (queue.isInFlight(id)) {
+    return { ...base, reason: "IN_FLIGHT", queued };
+  }
+  return { ...base, reason: "ACTIVE", queued };
+}
+
+/**
+ * Classify a round from the persisted store alone, for a process that does not
+ * run the watch loop. A round another watcher marked `in-flight` is reported as
+ * such; only that watcher's own queue holds it in memory.
+ */
+export function inspectStoredRound(
+  store: KeeperStore,
+  roundId: RoundIdInput,
+  options: KeeperQueueOptions = {},
+): RoundQueueClassification {
+  const queue = new KeeperQueue(store, options);
+  const isInFlight = (id: RoundIdInput) => store.getRound(id)?.queueStatus === "in-flight";
+  return classifyRoundQueueMembership(
+    store,
+    { isInFlight, isQueued: (id) => queue.isQueued(id) && !isInFlight(id) },
+    roundId,
+    options,
+  );
+}
+
+/**
  * KeeperQueue manages the active pipeline of rounds for the watch loop,
  * ensuring strict state separation between queued and in-flight rounds,
  * and reliable persistence handoff during shutdown and restart.
@@ -153,14 +247,19 @@ export class KeeperQueue {
   public syncWithStore(): void {
     const rounds = this.store.listRounds();
     for (const r of rounds) {
-      if (this.options.contractId && r.contractId && r.contractId !== this.options.contractId) continue;
-      if (this.options.network && r.network && r.network !== this.options.network) continue;
-      if (r.lastStatus === "Settled" || r.lastStatus === "Voided") continue;
-      // Do not re-queue a round that is currently in-flight
-      if (!this.inFlightRoundIds.has(r.roundId)) {
+      const classification = classifyRoundQueueMembership(this.store, this, r.roundId, this.options);
+      if (classification.reason === "ACTIVE") {
         this.queuedRoundIds.add(r.roundId);
       }
     }
+  }
+
+  /**
+   * Classify a single round's queue membership without mutating the queue or
+   * the store — for troubleshooting, not for the watch loop.
+   */
+  public inspect(roundId: RoundIdInput): RoundQueueClassification {
+    return classifyRoundQueueMembership(this.store, this, roundId, this.options);
   }
 
   public enqueue(roundId: RoundIdInput, extra: Partial<WatchedRound> = {}): WatchedRound {
@@ -291,6 +390,10 @@ Commands:
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
   reconcile          Compare the queue with the checkpoint, read-only (never writes)
+  inspect <roundId>  Show why a round is, or isn't, in the active queue
+  inspect-work <round|all> [--limit N] [--cursor TOKEN] [--json]
+                     List stored work by round, read-only
+                     (comma-separated round ids are allowed)
 `);
   process.exit(1);
 }
@@ -385,6 +488,21 @@ function main() {
     });
     return;
   }
+  if (cmd === "inspect-work") {
+    // Also dispatched before the store is built, for the same reason.
+    const inspectArgs = parseInspectArgs(args.slice(1));
+    const page = inspectQueuedWork({
+      rounds: inspectArgs.rounds,
+      pageSize: inspectArgs.pageSize,
+      cursor: inspectArgs.cursor,
+    });
+    process.stdout.write(
+      inspectArgs.json
+        ? `${formatQueuedWorkJson(page)}\n`
+        : formatQueuedWorkText(page),
+    );
+    return;
+  }
   if (cmd === "progress") {
     // Read-only: never construct KeeperStore, which renames a corrupt file.
     process.exitCode = runProgressCli(args.slice(1));
@@ -465,10 +583,81 @@ function main() {
       diagnostics.error("round-lease-not-owned", `Round ${roundId} has no lease held by ${owner}.`);
       process.exitCode = 1;
     }
+  } else if (cmd === "inspect") {
+    const rawRoundId = args[1];
+    if (!rawRoundId) {
+      diagnostics.error("error-missing-roundid-5", "Error: missing roundId");
+      usage();
+    }
+    const roundId = normalizeRoundId(rawRoundId);
+    const classification = inspectStoredRound(store, roundId, { contractId, network });
+    diagnostics.info(
+      "round-queue-classification",
+      `Round ${classification.roundId}: reason=${classification.reason} queued=${classification.queued} ` +
+        `persistedStatus=${classification.persistedStatus ?? "none"} queueStatus=${classification.queueStatus ?? "none"} ` +
+        `contractId=${classification.contractId ?? "none"} network=${classification.network ?? "none"}`,
+    );
   } else {
     diagnostics.error("unknown-command", `Unknown command: ${cmd}`);
     usage();
   }
+}
+
+interface ParsedInspectArgs {
+  rounds: "all" | string[];
+  pageSize?: number;
+  cursor?: string;
+  json: boolean;
+}
+
+function parseInspectArgs(args: string[]): ParsedInspectArgs {
+  let rawSelection: string | undefined;
+  let pageSize: number | undefined;
+  let cursor: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--limit") {
+      const value = args[i + 1];
+      if (value === undefined) {
+        throw new KeeperQueueQueryError("--limit requires a value");
+      }
+      i += 1;
+      pageSize = Number(value);
+      if (!Number.isInteger(pageSize)) {
+        throw new KeeperQueueQueryError(
+          `--limit must be an integer, got ${JSON.stringify(value)}`,
+        );
+      }
+    } else if (arg === "--cursor") {
+      const value = args[i + 1];
+      if (value === undefined) {
+        throw new KeeperQueueQueryError("--cursor requires a value");
+      }
+      i += 1;
+      cursor = value;
+    } else if (arg.startsWith("--")) {
+      throw new KeeperQueueQueryError(`unknown option: ${arg}`);
+    } else if (rawSelection === undefined) {
+      rawSelection = arg;
+    } else {
+      throw new KeeperQueueQueryError(`unexpected argument: ${arg}`);
+    }
+  }
+
+  if (rawSelection === undefined || rawSelection.trim() === "") {
+    throw new KeeperQueueQueryError(
+      "missing round selection: pass a round id, comma-separated round ids, or 'all'",
+    );
+  }
+  const rounds =
+    rawSelection.trim() === "all"
+      ? "all"
+      : rawSelection.split(",").map((part) => part.trim());
+  return { rounds, pageSize, cursor, json };
 }
 
 const isCli =

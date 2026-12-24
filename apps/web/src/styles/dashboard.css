@@ -41,6 +41,69 @@
   margin: 0;
 }
 
+/* Privacy-preserving summary */
+.dashboard-summary {
+  max-width: 1200px;
+  margin: 0 auto 1.5rem;
+  padding: 1.25rem 2rem;
+  background: var(--surface-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius);
+}
+
+.dashboard-summary-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.dashboard-summary-header h2 {
+  margin: 0 0 0.25rem;
+  font-family: var(--display);
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.dashboard-summary-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.dashboard-source {
+  padding: 0.25rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.dashboard-source-fixture {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.dashboard-source-live {
+  background: rgba(110, 245, 176, 0.12);
+  color: #6ef5b0;
+}
+
+.dashboard-summary-preview {
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0 0 1rem;
+  padding: 1rem;
+  background: var(--surface-0);
+  border: 1px solid var(--line-0);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
 /* Grid layout */
 .dashboard-grid {
   display: grid;
@@ -379,6 +442,59 @@
   background: rgba(110, 245, 176, 0.05);
 }
 
+.dashboard-bidder-table tr.selected-row td {
+  background: rgba(110, 245, 176, 0.1);
+}
+
+.dashboard-bidder-directory-controls {
+  display: grid;
+  grid-template-columns: auto minmax(10rem, 1fr) auto;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 0.75rem;
+}
+
+.dashboard-bidder-directory-controls label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.dashboard-bidder-directory-controls input {
+  min-width: 0;
+  padding: 0.5rem 0.625rem;
+  color: var(--ink);
+  background: var(--surface-0);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-xs);
+}
+
+.dashboard-bidder-select {
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.dashboard-bidder-select:focus-visible,
+.dashboard-bidder-directory-controls input:focus-visible,
+.dashboard-bidder-pagination button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.dashboard-bidder-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 0.875rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
 .dashboard-bidder-cell {
   display: flex;
   flex-direction: column;
@@ -436,6 +552,103 @@
   color: var(--muted);
 }
 
+/* Participation changes since the previous refresh */
+.dashboard-bidder-changes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface-0);
+  border-radius: var(--radius-xs);
+  font-size: 0.75rem;
+}
+
+.dashboard-bidder-changes-label {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.dashboard-bidder-change-count {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.dashboard-bidder-change-count.committed {
+  color: #ffc107;
+}
+
+.dashboard-bidder-change-count.revealed {
+  color: var(--green);
+}
+
+.dashboard-bidder-change-count.settled {
+  color: #6ef5b0;
+}
+
+.dashboard-bidder-filter {
+  margin-left: auto;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+  color: var(--ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dashboard-bidder-filter[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.dashboard-bidder-filter:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.dashboard-bidder-table tr.bidder-changed td {
+  background: rgba(110, 245, 176, 0.04);
+}
+
+.dashboard-bidder-change-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.dashboard-bidder-change-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.375rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.625rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dashboard-bidder-change-badge.committed {
+  background: rgba(255, 193, 7, 0.12);
+  color: #ffc107;
+}
+
+.dashboard-bidder-change-badge.revealed {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.dashboard-bidder-change-badge.settled {
+  background: rgba(110, 245, 176, 0.12);
+  color: #6ef5b0;
+}
+
 .dashboard-empty-message {
   color: var(--muted);
   text-align: center;
@@ -478,6 +691,7 @@
 /* Stale banner */
 .dashboard-stale-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
@@ -595,6 +809,46 @@
 
 .dashboard-freshness-indicator.unknown {
   background: var(--surface-2);
+  color: var(--muted);
+}
+
+.dashboard-file-input {
+  display: none;
+}
+
+.dashboard-recorded-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  background: rgba(91, 108, 255, 0.12);
+  border-bottom: 1px solid rgba(91, 108, 255, 0.28);
+  color: var(--ink);
+  font-size: 0.8125rem;
+}
+
+.dashboard-recorded-banner strong {
+  color: var(--violet);
+}
+
+.dashboard-import-error {
+  max-width: 760px;
+  margin: 1rem auto 0;
+  padding: 0.875rem 1rem;
+  border: 1px solid rgba(217, 122, 115, 0.35);
+  border-radius: var(--radius-sm);
+  background: rgba(217, 122, 115, 0.1);
+  color: var(--ink);
+  font-size: 0.8125rem;
+}
+
+.dashboard-import-error p {
+  margin: 0.375rem 0;
+}
+
+.dashboard-import-error ul {
+  margin: 0.375rem 0 0 1.25rem;
   color: var(--muted);
 }
 
@@ -750,6 +1004,11 @@
 
   .dashboard-bidder-address {
     font-size: 0.6875rem;
+  }
+
+  .dashboard-bidder-directory-controls {
+    grid-template-columns: 1fr;
+    gap: 0.375rem;
   }
 
   .dashboard-nav-actions {
