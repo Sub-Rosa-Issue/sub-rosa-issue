@@ -333,6 +333,20 @@ export function readStoreSnapshot(
   return { rounds, leases };
 }
 
+/**
+ * Read stored rounds without mutating the store file. Unlike `KeeperStore`,
+ * a corrupt file is left in place and never renamed. Used by read-only CLI
+ * commands such as `queue progress`.
+ */
+export function readStoredRounds(
+  storePath: string = process.env.KEEPER_STORE_PATH || DEFAULT_STORE_PATH,
+  logger: Logger = diagnostics,
+): WatchedRound[] {
+  return readStoreSnapshot(storePath, logger)
+    .rounds.map((record) => record.round)
+    .sort((a, b) => compareRoundIds(a.roundId, b.roundId));
+}
+
 export class KeeperStore {
   private readonly storePath: string;
   private data: StoreData;
