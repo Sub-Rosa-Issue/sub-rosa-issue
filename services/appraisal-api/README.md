@@ -1,6 +1,18 @@
 <!-- SPDX-License-Identifier: MIT -->
 # `@sub-rosa/appraisal-api`
 
+## Offline sensitivity report
+
+The local model report reuses the normal request parser and valuation function:
+
+```bash
+pnpm --filter @sub-rosa/appraisal-api sensitivity -- \
+  --baseline ./request.json --attribute quality --values '[0,50,100]'
+```
+
+It emits JSON rows in input order (or an indexed error) and does not call x402
+or change the paid API/model coefficients.
+
 x402-gated appraisal API. Agents pay per call in **USDC (SEP-41)** over Soroban;
 the server self-facilitates — verifies the signed payment and settles on-chain
 via RPC (no relayer, no mock) — then returns a **deterministic** valuation used

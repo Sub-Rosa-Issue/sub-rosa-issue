@@ -72,3 +72,9 @@ export {
 } from "./calibration.js";
 
 export type { SettleResponse } from "@x402/core/types";
+
+export {
+  sensitivityReport,
+  type SensitivityReport,
+  type SensitivityRow,
+} from "./sensitivity-report.js";
