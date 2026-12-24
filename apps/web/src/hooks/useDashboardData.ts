@@ -6,15 +6,22 @@ import type { DashboardSnapshot } from "@sub-rosa/sdk";
 import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
 import { assertDashboardData } from "../dashboard/fixture-health-check";
 import { buildDashboardSnapshot } from "../dashboard/snapshot";
+import {
+  DASHBOARD_STALE_THRESHOLD_MS,
+  FRESHNESS_AGE_TICK_MS,
+  projectDashboardFreshness,
+  type DashboardFreshness,
+} from "../dashboard/freshness";
 import { useTime } from "../lib/time";
 import { useDrandCountdown } from "./useDrandCountdown";
 
-const STALE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
+const STALE_THRESHOLD_MS = DASHBOARD_STALE_THRESHOLD_MS;
 const LIVE_POLL_INTERVAL_MS = 30 * 1000; // 30 seconds
 
 export interface UseDashboardDataResult {
   data: DashboardData | null;
   snapshot: DashboardSnapshot | null;
+  freshness: DashboardFreshness | null;
   loading: boolean;
   error: string | null;
   stale: boolean;
@@ -45,17 +52,34 @@ export function isStale(fetchedAt: string | null | undefined, nowMs: number): bo
   return nowMs - fetchedTime > STALE_THRESHOLD_MS;
 }
 
-export function useDashboardData(): UseDashboardDataResult {
-  const { clock, scheduler } = useTime();
-  const endpoint = import.meta.env.VITE_DASHBOARD_ENDPOINT as string | undefined;
-  const useFixture = !endpoint?.trim();
+export interface UseDashboardDataOptions {
+  /** Explicit endpoint override. Defaults to VITE_DASHBOARD_ENDPOINT. */
+  endpoint?: string | null;
+}
 
-  const [state, setState] = useState<Omit<UseDashboardDataResult, "snapshot" | "refetch">>(() => ({
+export function useDashboardData(
+  options: UseDashboardDataOptions = {},
+): UseDashboardDataResult {
+  const { clock, scheduler } = useTime();
+  const configuredEndpoint = import.meta.env?.VITE_DASHBOARD_ENDPOINT as
+    | string
+    | undefined;
+  const endpoint =
+    options.endpoint === undefined
+      ? configuredEndpoint
+      : (options.endpoint ?? undefined);
+  const useFixture = !endpoint?.trim();
+  const source = useFixture ? "fixture" : "live";
+
+  const [state, setState] = useState<
+    Omit<UseDashboardDataResult, "snapshot" | "freshness" | "refetch">
+  >(() => ({
     data: null,
     loading: true,
     error: null,
     stale: false,
   }));
+  const [ageNowMs, setAgeNowMs] = useState(() => clock.nowMs());
 
   const fetchData = useCallback(async () => {
     if (useFixture) {
@@ -80,6 +104,9 @@ export function useDashboardData(): UseDashboardDataResult {
       const json: unknown = await response.json();
       assertDashboardData(json);
 
+      // A new contract or round starts a new observation window.  Replacing
+      // the data re-keys the freshness projection below, so old section
+      // observations are cleared instead of carried into the new round.
       setState((s) => ({
         ...s,
         data: json,
@@ -136,6 +163,35 @@ export function useDashboardData(): UseDashboardDataResult {
     return () => scheduler.clear(handle);
   }, [state.data, clock, scheduler]);
 
+  // Local age ticker: advances the freshness projection without any network
+  // request.  Keyed on the contract + round identity so switching rounds or
+  // contracts clears the old observations and starts a fresh timer.
+  const dataIdentity = state.data
+    ? `${state.data.meta.contractId}:${state.data.meta.roundId}`
+    : null;
+
+  useEffect(() => {
+    if (!state.data) {
+      setAgeNowMs(clock.nowMs());
+      return;
+    }
+
+    setAgeNowMs(clock.nowMs());
+    const handle = scheduler.setInterval(
+      () => setAgeNowMs(clock.nowMs()),
+      FRESHNESS_AGE_TICK_MS,
+    );
+    return () => scheduler.clear(handle);
+  }, [dataIdentity, state.data, clock, scheduler]);
+
+  const freshness = useMemo<DashboardFreshness | null>(() => {
+    if (!state.data) return null;
+    return projectDashboardFreshness(state.data, {
+      nowMs: ageNowMs,
+      source,
+    });
+  }, [state.data, ageNowMs, source]);
+
   // Build the shared snapshot from the drand countdown for the current round's
   // reveal round.  useDrandCountdown returns a stable object that updates when
   // the drand published state changes, so the snapshot is always coherent.
@@ -155,6 +211,7 @@ export function useDashboardData(): UseDashboardDataResult {
   return {
     ...state,
     snapshot,
+    freshness,
     refetch: fetchData,
   };
 }
