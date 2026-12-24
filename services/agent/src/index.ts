@@ -27,7 +27,21 @@ export {
 export {
   runBidderAgent,
   commitErrorCode,
+  bidderOutcomeCode,
   type AgentCommitOutcome,
   type BidderAgentConfig,
   type BidderAgentResult,
 } from "./bidder.js";
+
+export {
+  BIDDER_STAGES,
+  createConsoleProgressReporter,
+  formatBidderProgress,
+  type BidderOutcomeCode,
+  type BidderProgressCallback,
+  type BidderProgressEvent,
+  type BidderStage,
+  type BidderStageCompleted,
+  type BidderStageFailed,
+  type BidderStageStarted,
+} from "./progress.js";

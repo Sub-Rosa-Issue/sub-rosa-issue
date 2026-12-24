@@ -20,6 +20,9 @@ import {
 } from "@sub-rosa/tlock";
 
 import {
+  AppraisalQuoteRefusalError,
+  MandateCapError,
+  MandateError,
   assertAppraisalQuoteAllowed,
   assertAppraisalRequestBodyAllowed,
   assertAppraisalSpendAllowed,
@@ -30,6 +33,12 @@ import {
   type MandateAppraisalQuote,
   type SessionMandate,
 } from "./mandate.js";
+import type {
+  BidderOutcomeCode,
+  BidderProgressCallback,
+  BidderProgressEvent,
+  BidderStage,
+} from "./progress.js";
 
 export interface BidderAgentConfig {
   mandate: SessionMandate;
@@ -57,6 +66,14 @@ export interface BidderAgentConfig {
    * then exactly one of `committed` (the SDK call resolved) or `failed`.
    */
   onCommitStatus?: (outcome: AgentCommitOutcome) => void;
+  /**
+   * Observes the run stage by stage (`prepare`, `appraisal`, `seal`, `commit`):
+   * one started event, then one completed or failed event for each stage that
+   * runs. Events carry only the stage, timing from `clock` and a public outcome
+   * code. A reporter that throws or rejects is ignored; it cannot fail, retry
+   * or repeat the run.
+   */
+  onProgress?: BidderProgressCallback;
 }
 
 /** Commit status for one bidder, derived only from the SDK `commit` result. */
@@ -69,8 +86,10 @@ export type AgentCommitOutcome =
 export function commitErrorCode(error: unknown): string {
   if (error instanceof Error) {
     const contractCode = (error as { contractErrorCode?: unknown }).contractErrorCode;
-    const base = error.name && error.name !== "Error" ? error.name : "CommitError";
-    return typeof contractCode === "number" ? `${base}#${contractCode}` : base;
+    const base = error.name;
+    if (base !== "SubRosaPreflightError" && base !== "SubRosaSubmitError" && base !== "SubRosaTransactionError") return "CommitError";
+    return typeof contractCode === "number" && PUBLIC_CONTRACT_CODES.has(contractCode)
+      ? `${base}#${contractCode}` : base;
   }
   return "CommitError";
 }
@@ -118,132 +137,230 @@ function assertCommitEligible(round: Round, roundId: bigint, clock: Clock): void
   }
 }
 
+// Public binding codes plus the existing preflight code used by the agent.
+const PUBLIC_CONTRACT_CODES = new Set([1, 2, 3, 4, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+const PUBLIC_QUOTE_CODES = new Set([
+  "QUOTE_EXCEEDS_CAP", "QUOTE_SPEND_EXCEEDED", "QUOTE_ASSET_MISMATCH",
+  "QUOTE_DESTINATION_MISMATCH", "QUOTE_EXPIRED", "QUOTE_INVALID",
+  "QUOTE_BODY_EMPTY", "QUOTE_BODY_OVERSIZED", "QUOTE_BODY_CREDENTIALS",
+]);
+
+/**
+ * Public, secret-free outcome code for a stage failure. Never uses the error
+ * message. Mandate refusals get their own codes, the commit stage keeps the SDK
+ * code from `commitErrorCode`, and unknown failures get a fixed fallback.
+ */
+export function bidderOutcomeCode(stage: BidderStage, error: unknown): BidderOutcomeCode {
+  if (error instanceof AppraisalQuoteRefusalError && PUBLIC_QUOTE_CODES.has(error.code)) return `appraisal_refused:${error.code}`;
+  if (error instanceof MandateCapError) return "mandate_cap_refused";
+  if (error instanceof MandateError) return "mandate_invalid";
+  if (stage === "commit") return commitErrorCode(error);
+  if (error instanceof TypeError) return "TypeError";
+  return "unexpected_error";
+}
+
+/**
+ * Wraps each stage so it reports start, completion or failure, then returns
+ * the stage's value or rethrows its error unchanged. Reporter failures are
+ * swallowed: the run, and in particular the payment, must not depend on them.
+ */
+function createStageRunner(
+  onProgress: BidderProgressCallback | undefined,
+  clock: Clock,
+  log: (msg: string) => void,
+) {
+  let noted = false;
+  const noteReporterFailure = () => {
+    if (noted) return;
+    noted = true;
+    try {
+      log("progress reporter failed; ignoring it");
+    } catch {
+      // The log sink is as unreliable as the reporter; nothing more to do.
+    }
+  };
+  const emit = (event: BidderProgressEvent) => {
+    if (!onProgress) return;
+    try {
+      const pending: unknown = onProgress(Object.freeze(event));
+      if (pending && typeof (pending as PromiseLike<unknown>).then === "function") {
+        (pending as PromiseLike<unknown>).then(undefined, noteReporterFailure);
+      }
+    } catch {
+      noteReporterFailure();
+    }
+  };
+
+  return async function runStage<T>(stage: BidderStage, body: () => Promise<T> | T): Promise<T> {
+    const startedAt = clock.nowMs();
+    emit({ type: "stage-started", stage, atMs: startedAt });
+    try {
+      const value = await body();
+      const atMs = clock.nowMs();
+      emit({
+        type: "stage-completed",
+        stage,
+        atMs,
+        durationMs: Math.max(0, atMs - startedAt),
+        outcome: "ok",
+      });
+      return value;
+    } catch (error) {
+      const atMs = clock.nowMs();
+      emit({
+        type: "stage-failed",
+        stage,
+        atMs,
+        durationMs: Math.max(0, atMs - startedAt),
+        outcome: bidderOutcomeCode(stage, error),
+      });
+      throw error;
+    }
+  };
+}
+
 /** Run one autonomous bid: verify mandate → pay appraisal → seal → commit. */
 export async function runBidderAgent(config: BidderAgentConfig, dependencies: BidderDependencies = defaultDependencies): Promise<BidderAgentResult> {
   const clock = config.clock ?? systemClock;
   const log = config.log ?? (() => {});
-  const roundId = BigInt(config.mandate.roundId);
-  const sessionKp = Keypair.fromSecret(config.sessionSecret);
-  if (sessionKp.publicKey() !== config.mandate.sessionKey) {
-    throw new Error("sessionSecret does not match mandate.sessionKey");
-  }
+  const runStage = createStageRunner(config.onProgress, clock, log);
 
-  verifySessionMandate(config.mandate, {
-    contractId: config.mandate.contractId,
-    roundId,
-    clock,
+  const prepared = await runStage("prepare", async () => {
+    const roundId = BigInt(config.mandate.roundId);
+    const sessionKp = Keypair.fromSecret(config.sessionSecret);
+    if (sessionKp.publicKey() !== config.mandate.sessionKey) {
+      throw new Error("sessionSecret does not match mandate.sessionKey");
+    }
+
+    verifySessionMandate(config.mandate, {
+      contractId: config.mandate.contractId,
+      roundId,
+      clock,
+    });
+
+    const reader = dependencies.createClient({
+      rpcUrl: config.rpcUrl,
+      networkPassphrase: config.networkPassphrase,
+      contractId: config.mandate.contractId,
+      publicKey: config.mandate.principal,
+    });
+    const round = await reader.getRound(roundId);
+    assertCommitEligible(round, roundId, clock);
+    if (!Number.isSafeInteger(config.revealRound) || config.revealRound < 1 ||
+        round.reveal_round < 1n || round.reveal_round > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error("reveal round must be a positive safe integer for tlock");
+    }
+    if (BigInt(config.revealRound) !== round.reveal_round) {
+      throw new Error("reveal round mismatch with authoritative round");
+    }
+    if (config.auditorPubkey.length !== round.auditor_pubkey.length ||
+        !config.auditorPubkey.every((byte, index) => byte === round.auditor_pubkey[index])) {
+      throw new Error("auditor public key mismatch with authoritative round");
+    }
+    const revealRound = Number(round.reveal_round);
+    const auditorPublicKey = new Uint8Array(round.auditor_pubkey);
+
+    const req = appraisalRequest(config.mandate, config.attributes);
+    const quotedPrice = BigInt(config.mandate.appraisalPriceStroops);
+    assertAppraisalSpendAllowed(config.mandate, quotedPrice, 0n);
+
+    const requestBody = JSON.stringify(req);
+    // Fail closed before any payment: empty/oversized/credential-like bodies
+    // throw a typed refusal the keeper trace can show — no transfer happens.
+    assertAppraisalRequestBodyAllowed(requestBody);
+
+    return { roundId, sessionKp, reader, revealRound, auditorPublicKey, quotedPrice, requestBody };
   });
-
-  const reader = dependencies.createClient({
-    rpcUrl: config.rpcUrl,
-    networkPassphrase: config.networkPassphrase,
-    contractId: config.mandate.contractId,
-    publicKey: config.mandate.principal,
-  });
-  const round = await reader.getRound(roundId);
-  assertCommitEligible(round, roundId, clock);
-  if (!Number.isSafeInteger(config.revealRound) || config.revealRound < 1 ||
-      round.reveal_round < 1n || round.reveal_round > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("reveal round must be a positive safe integer for tlock");
-  }
-  if (BigInt(config.revealRound) !== round.reveal_round) {
-    throw new Error("reveal round mismatch with authoritative round");
-  }
-  if (config.auditorPubkey.length !== round.auditor_pubkey.length ||
-      !config.auditorPubkey.every((byte, index) => byte === round.auditor_pubkey[index])) {
-    throw new Error("auditor public key mismatch with authoritative round");
-  }
-  const revealRound = Number(round.reveal_round);
-  const auditorPublicKey = new Uint8Array(round.auditor_pubkey);
-
-  const req = appraisalRequest(config.mandate, config.attributes);
-  const quotedPrice = BigInt(config.mandate.appraisalPriceStroops);
-  assertAppraisalSpendAllowed(config.mandate, quotedPrice, 0n);
-
-const requestBody = JSON.stringify(req);
-  // Fail closed before any payment: empty/oversized/credential-like bodies
-  // throw a typed refusal the keeper trace can show — no transfer happens.
-  assertAppraisalRequestBodyAllowed(requestBody);
+  const { roundId, sessionKp, reader, revealRound, auditorPublicKey, quotedPrice, requestBody } = prepared;
 
   const expectedAsset = config.appraisalAsset ?? config.mandate.appraisalAsset;
   const expectedDestination = config.appraisalPayTo ?? config.mandate.appraisalPayTo;
 
-  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)`);
-  const paidFetch = dependencies.createPaidFetch({
-    secret: config.sessionSecret,
-    network: config.x402Network ?? "stellar:testnet",
-    rpcUrl: config.rpcUrl,
-    expectedQuote: {
-      ...(expectedAsset !== undefined ? { asset: expectedAsset } : {}),
-      ...(expectedDestination !== undefined ? { destination: expectedDestination } : {}),
-      maxAmountStroops: quotedPrice,
-      nowSeconds: clock.nowSeconds(),
-    },
-  });
-  const paid = await paidFetch<{ appraisal: Appraisal; quote?: MandateAppraisalQuote }>(config.appraisalUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: requestBody,
-  });
-  if (paid.status !== 200 || !paid.body.appraisal) {
-    throw new Error("appraisal failed", { cause: normalizeError(paid.body, { status: paid.status }) });
-  }
-  const appraisal = paid.body.appraisal;
-  if (appraisal.itemRef !== config.mandate.itemRef) {
-    throw new Error("appraisal itemRef mismatch");
-  }
-  // Bind the settled quote (when the server echoes one) to the mandate before
-  // sealing: a drifted asset/amount/destination/expiry refuses the bid even
-  // though the payment already settled — the refusal is typed for traces.
-  if (paid.body.quote) {
-    assertAppraisalQuoteAllowed(config.mandate, paid.body.quote, {
-      spentSoFarStroops: 0n,
-      clock,
-      ...(expectedAsset !== undefined ? { expectedAsset } : {}),
-      ...(expectedDestination !== undefined ? { expectedDestination } : {}),
+  const { paid, appraisal } = await runStage("appraisal", async () => {
+    log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)`);
+    const paidFetch = dependencies.createPaidFetch({
+      secret: config.sessionSecret,
+      network: config.x402Network ?? "stellar:testnet",
+      rpcUrl: config.rpcUrl,
+      expectedQuote: {
+        ...(expectedAsset !== undefined ? { asset: expectedAsset } : {}),
+        ...(expectedDestination !== undefined ? { destination: expectedDestination } : {}),
+        maxAmountStroops: quotedPrice,
+        nowSeconds: clock.nowSeconds(),
+      },
     });
-  }
-
-  const { bidValue, escrow } = bidFromAppraisal(appraisal.suggestedMaxBid, config.mandate);
-  assertBidWithinMandate(config.mandate, bidValue, escrow);
-  log("appraisal -> bid " + stroopsToUsdc(bidValue) + " USDC (escrow " + stroopsToUsdc(escrow) + ")");
-
-  assertCommitEligible(await reader.getRound(roundId), roundId, clock);
-  const drand = config.drand ?? quicknet();
-  const nonce = generateNonce();
-  const sealed = await dependencies.sealBid({
-    contractId: config.mandate.contractId,
-    bidderId: sessionKp.publicKey(),
-    value: bidValue,
-    nonce,
-    round: revealRound,
-    revealRound,
-    client: drand,
-    identity: new TextEncoder().encode(`agent:${sessionKp.publicKey()}`),
-    auditorPublicKey,
+    const paid = await paidFetch<{ appraisal: Appraisal; quote?: MandateAppraisalQuote }>(config.appraisalUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: requestBody,
+    });
+    if (paid.status !== 200 || !paid.body.appraisal) {
+      throw new Error("appraisal failed", { cause: normalizeError(paid.body, { status: paid.status }) });
+    }
+    const appraisal = paid.body.appraisal;
+    if (appraisal.itemRef !== config.mandate.itemRef) {
+      throw new Error("appraisal itemRef mismatch");
+    }
+    // Bind the settled quote (when the server echoes one) to the mandate before
+    // sealing: a drifted asset/amount/destination/expiry refuses the bid even
+    // though the payment already settled — the refusal is typed for traces.
+    if (paid.body.quote) {
+      assertAppraisalQuoteAllowed(config.mandate, paid.body.quote, {
+        spentSoFarStroops: 0n,
+        clock,
+        ...(expectedAsset !== undefined ? { expectedAsset } : {}),
+        ...(expectedDestination !== undefined ? { expectedDestination } : {}),
+      });
+    }
+    return { paid, appraisal };
   });
 
-  const bidder = dependencies.createClient({
-    rpcUrl: config.rpcUrl,
-    networkPassphrase: config.networkPassphrase,
-    contractId: config.mandate.contractId,
-    secretKey: config.sessionSecret,
+  const { bidValue, escrow, sealed } = await runStage("seal", async () => {
+    const { bidValue, escrow } = bidFromAppraisal(appraisal.suggestedMaxBid, config.mandate);
+    assertBidWithinMandate(config.mandate, bidValue, escrow);
+    log(`appraisal -> bid ${stroopsToUsdc(bidValue)} USDC (escrow ${stroopsToUsdc(escrow)})`);
+
+    assertCommitEligible(await reader.getRound(roundId), roundId, clock);
+    const drand = config.drand ?? quicknet();
+    const nonce = generateNonce();
+    const sealed = await dependencies.sealBid({
+      contractId: config.mandate.contractId,
+      bidderId: sessionKp.publicKey(),
+      value: bidValue,
+      nonce,
+      round: revealRound,
+      revealRound,
+      client: drand,
+      identity: new TextEncoder().encode(`agent:${sessionKp.publicKey()}`),
+      auditorPublicKey,
+    });
+    return { bidValue, escrow, sealed };
   });
-  // Sealing and simulation may consume the remaining window; the contract is final authority.
-  assertCommitEligible(await reader.getRound(roundId), roundId, clock);
-  verifySessionMandate(config.mandate, { clock, roundId, contractId: config.mandate.contractId });
-  const bidderAddress = sessionKp.publicKey();
-  const report = config.onCommitStatus ?? (() => {});
-  report({ status: "pending", bidder: bidderAddress });
-  try {
-    await bidder.commit({ roundId, sealed, escrow });
-  } catch (error) {
-    report({ status: "failed", bidder: bidderAddress, code: commitErrorCode(error) });
-    throw error;
-  }
-  const commit: AgentCommitOutcome = { status: "committed", bidder: bidderAddress };
-  report(commit);
-  log(`committed sealed bid for round ${roundId}`);
+
+  const commit = await runStage("commit", async () => {
+    const bidder = dependencies.createClient({
+      rpcUrl: config.rpcUrl,
+      networkPassphrase: config.networkPassphrase,
+      contractId: config.mandate.contractId,
+      secretKey: config.sessionSecret,
+    });
+    // Sealing and simulation may consume the remaining window; the contract is final authority.
+    assertCommitEligible(await reader.getRound(roundId), roundId, clock);
+    verifySessionMandate(config.mandate, { clock, roundId, contractId: config.mandate.contractId });
+    const bidderAddress = sessionKp.publicKey();
+    const report = config.onCommitStatus ?? (() => {});
+    report({ status: "pending", bidder: bidderAddress });
+    try {
+      await bidder.commit({ roundId, sealed, escrow });
+    } catch (error) {
+      report({ status: "failed", bidder: bidderAddress, code: commitErrorCode(error) });
+      throw error;
+    }
+    const committed: AgentCommitOutcome = { status: "committed", bidder: bidderAddress };
+    report(committed);
+    log(`committed sealed bid for round ${roundId}`);
+    return committed;
+  });
 
   return {
     bidder: sessionKp.publicKey(),
