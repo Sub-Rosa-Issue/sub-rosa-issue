@@ -22,6 +22,7 @@ pnpm --filter @sub-rosa/keeper run watch
 | `npm run queue remove N` | Remove a round from the queue |
 | `npm run queue claim N` | Take the exclusive lease on a round |
 | `npm run queue release N` | Give back a lease this owner holds |
+| `npm run queue reconcile` | Read-only report of where the saved queue and the checkpoint disagree |
 
 ## Status HTTP API
 
@@ -32,6 +33,7 @@ The status API is served by `npm run serve` (or any process that calls `createSt
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/status` | Full status: all tracked rounds, health, uptime |
+| `GET` | `/status/backlog` | Aggregate queue backlog: counts, retry buckets, collection time |
 | `GET` | `/status/rounds/:id` | Single-round status view |
 | `GET` | `/status/health` | Health only (RPC + Drand) |
 | `GET` | `/healthz` | Liveness probe — cheap, suitable for load balancers |
@@ -94,6 +96,31 @@ Response shape (typed in `@sub-rosa/sdk` as `KeeperStatusResponse`):
   "now": "..."
 }
 ```
+
+### Queue backlog
+
+`GET /status/backlog` returns a read-only aggregate snapshot of the persisted
+queue scoped to the configured contract and network. It reads only queue and
+store state: it does not fetch ledger data, mutate leases, or include round,
+wallet, or contract identifiers.
+
+```json
+{
+  "available": true,
+  "counts": { "queued": 2, "inFlight": 1, "terminal": 4 },
+  "retryBuckets": { "0": 2, "1": 1, "2-3": 0, "4-7": 0, "8+": 0 },
+  "collectedAt": "2026-06-29T15:30:00.000Z"
+}
+```
+
+- `counts`: Each in-scope round is counted once as `queued`, `inFlight`, or
+  `terminal` (`Settled` / `Voided`).
+- `retryBuckets`: Active (queued + in-flight) rounds grouped by retry count:
+  `0`, `1`, `2-3`, `4-7`, `8+`.
+- `collectedAt`: ISO-8601 collection timestamp.
+- `available`: `false` with HTTP `503` and
+  `{ "available": false, "error": "queue backlog unavailable" }` when store or
+  queue state cannot be read. An empty queue is `200` with all counts at `0`.
 
 ### Round status fields
 
@@ -246,6 +273,51 @@ npm run queue claim 42
 # Give the round back (only the owning KEEPER_OWNER may release it)
 npm run queue release 42
 ```
+
+### Reconciling the queue and the checkpoint after a restart
+
+The queue (`KEEPER_STORE_PATH`) and the checkpoint (`KEEPER_CHECKPOINT_PATH`) are
+written by different code at different moments, so after a crash they can
+disagree about a round. Before you resume watching, look at where:
+
+```bash
+npm run queue reconcile                       # paths from the environment
+npm run queue reconcile --store q.json --checkpoint c.json
+npm run queue reconcile --json                # same report as stable JSON
+```
+
+The command only reads. It takes no lease, creates no file, and does not move a
+corrupted file aside the way the keeper does when it starts, so it is safe to run
+against a live keeper's files, and twice on the same files it prints the same
+bytes.
+
+Records are matched on **network, contract and normalized round id**. A checkpoint
+is bound to one network and contract; a queue record that names neither matches
+the checkpoint's (marked `assumedScope`). Round ids are compared as strings, so ids
+beyond `Number.MAX_SAFE_INTEGER` and the same id on two contracts never merge.
+The report keeps four lists apart:
+
+| List | Reason codes |
+|------|--------------|
+| `consistent` | none |
+| `missingCounterparts` | `missing-checkpoint` (queue only), `missing-store` (checkpoint only) |
+| `terminalDisagreements` | `store-terminal-checkpoint-open`, `checkpoint-terminal-store-open`, `terminal-status-mismatch` |
+| `skipped` | `invalid-record`, `invalid-round-id`, `duplicate-record` |
+
+Only terminal progress is compared, using the checkpoint's own step to status
+mapping (`STEP_SATISFIED_BY_STATUS`): a recorded `settle` is satisfied by `Settled`
+or `Voided`, a recorded `void` only by `Voided`. Other differences (for example the
+queue still saying `Open` while the checkpoint has `reveal`) are normal while a
+keeper runs and count as consistent.
+
+Exit codes tell a report with problems apart from no report at all:
+
+| Exit | Meaning |
+|------|---------|
+| `0` | Both files read, no discrepancies |
+| `1` | Both files read, and something needs a look (any list other than `consistent` is not empty) |
+| `2` | A file is missing, empty, not JSON, or the wrong shape or version: no report. With `--json`, `{"ok": false, "errors": [...]}` with codes such as `file-missing`, `invalid-json`; the message never repeats the file's content |
+| `64` | Bad command line |
 
 ## Exclusive round leases
 
