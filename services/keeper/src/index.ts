@@ -143,3 +143,21 @@ export {
   type WatchAttemptStep,
   type WatchDiagnosticHistoryOptions,
 } from "./watch-diagnostics.js";
+export {
+  DEFAULT_STALL_THRESHOLD_MS,
+  MAX_REPLAY_BYTES,
+  MAX_REPLAY_SNAPSHOTS,
+  ReplayValidationError,
+  extractRecordedSnapshots,
+  formatReplayReportJson,
+  formatReplayReportText,
+  replayStatusSnapshots,
+  type RecordedStatusSnapshot,
+  type ReplayDiagnostic,
+  type ReplayDiagnosticCode,
+  type ReplayInterval,
+  type ReplayStatusOptions,
+  type ReplayValidationErrorCode,
+  type RoundReplaySummary,
+  type StatusReplayReport,
+} from "./replay-status.js";
