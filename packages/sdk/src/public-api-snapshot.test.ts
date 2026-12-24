@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import * as sdk from "./index.js";
 
 const EXPECTED_EXPORTS = [
+  "TransactionProgressObserver",
+  "createTransactionProgressObserver",
+  "observeTransactionProgress",
   "ASSET_FIXTURES",
   "AssetConfigError",
   "DEPLOYMENT_CHECK_IDS",

@@ -40,6 +40,17 @@ export {
   type TransactionSubmitter,
 } from "./submitter.js";
 export {
+  TransactionProgressObserver,
+  createTransactionProgressObserver,
+  observeTransactionProgress,
+  type PublicTransactionReference,
+  type TransactionPublicPhase,
+  type TransactionStatusSnapshot,
+  type TransactionProgressObserverOptions,
+  type TransactionStatusTransport,
+  type TransactionProgressOutcome,
+} from "./observer.js";
+export {
   ROUND_CONTRACT_ERRORS,
   ROUND_CONTRACT_ERRORS_BY_NAME,
   getRoundContractError,
