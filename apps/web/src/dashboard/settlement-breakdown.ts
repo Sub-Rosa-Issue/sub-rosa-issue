@@ -142,7 +142,8 @@ export function buildSettlementBreakdown(
   const missingInputs: string[] = [];
 
   let escrowTotalStroops: bigint | null = null;
-  if (!Array.isArray(data.bidders) || data.bidders.length === 0) {
+  // An empty list is valid: a round nobody bid on can still be voided.
+  if (!Array.isArray(data.bidders)) {
     missingInputs.push("bidders");
   } else {
     let sum = 0n;

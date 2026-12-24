@@ -87,6 +87,29 @@ test("voided round balances when all escrow is refunded", () => {
   assert.equal(breakdown.differenceStroops, 0n);
 });
 
+test("voided round without bidders balances at zero escrow", () => {
+  const breakdown = buildSettlementBreakdown({
+    ...DASHBOARD_FIXTURE,
+    round: {
+      ...DASHBOARD_FIXTURE.round,
+      status: "Voided",
+      winner: null,
+      winningBid: null,
+    },
+    bidders: [],
+    settlement: {
+      operatorReceivedUsdc: 0,
+      refundsUsdc: 0,
+      contractBalance: 0,
+      note: "",
+    },
+  });
+  assert.equal(breakdown.status, "balanced");
+  assert.equal(breakdown.escrowTotalStroops, 0n);
+  assert.equal(breakdown.differenceStroops, 0n);
+  assert.deepEqual(breakdown.missingInputs, []);
+});
+
 test("incomplete snapshot reports explicit missing input paths", () => {
   const data: DashboardData = {
     ...DASHBOARD_FIXTURE,

@@ -9,6 +9,7 @@ import {
   SettlementCard,
   DashboardEmptyState,
   DashboardErrorState,
+  FreshnessBreakdown,
 } from "../components/dashboard";
 
 function StaleBanner({ fetchedAt }: { fetchedAt: string }) {
@@ -51,7 +52,7 @@ function LoadingState() {
 
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const { data, loading, error, stale, refetch, snapshot } = useDashboardData();
+  const { data, loading, error, stale, refetch, snapshot, freshness } = useDashboardData();
 
   const transition = reduce
     ? { duration: 0 }
@@ -104,21 +105,24 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
       ) : !data ? (
         <DashboardEmptyState />
       ) : (
-        <motion.div
-          className="dashboard-grid"
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ ...transition, delay: 0.1 }}
-        >
-          <div className="dashboard-column">
-            <RoundStatusCard data={data} snapshot={snapshot!} />
-            <SettlementCard data={data} />
-          </div>
-          <div className="dashboard-column">
-            <KeeperStatusCard data={data} snapshot={snapshot!} />
-            <BidderProgressCard data={data} />
-          </div>
-        </motion.div>
+        <>
+          {freshness && <FreshnessBreakdown freshness={freshness} />}
+          <motion.div
+            className="dashboard-grid"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...transition, delay: 0.1 }}
+          >
+            <div className="dashboard-column">
+              <RoundStatusCard data={data} snapshot={snapshot!} />
+              <SettlementCard data={data} />
+            </div>
+            <div className="dashboard-column">
+              <KeeperStatusCard data={data} snapshot={snapshot!} />
+              <BidderProgressCard data={data} />
+            </div>
+          </motion.div>
+        </>
       )}
       </main>
     </div>
