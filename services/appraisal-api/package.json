@@ -15,7 +15,8 @@
     "regression": "node --import tsx src/regression-cli.ts",
     "sensitivity": "node --import tsx src/sensitivity-report.ts",
     "calibration": "node --import tsx scripts/calibration-report.ts",
-    "test": "node --import tsx --test src/appraisal.test.ts src/appraisal-fixtures.test.ts src/calibration.test.ts src/regression.test.ts src/config.test.ts src/client.test.ts src/quote-guard.test.ts src/quote-rate-limit.test.ts src/body-limit.test.ts src/content-type.test.ts src/request-id.test.ts src/compare-quote.test.ts",
+    "test": "node --import tsx --test src/appraisal.test.ts src/appraisal-fixtures.test.ts src/calibration.test.ts src/regression.test.ts src/config.test.ts src/client.test.ts src/quote-guard.test.ts src/quote-rate-limit.test.ts src/body-limit.test.ts src/content-type.test.ts src/request-id.test.ts src/compare-quote.test.ts src/appraisal-examples.test.ts",
+    "examples": "node --import tsx scripts/generate-appraisal-examples.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

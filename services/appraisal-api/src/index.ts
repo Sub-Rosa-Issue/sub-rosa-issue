@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Sub Rosa contributors
 export {
   APPRAISAL_ATTRIBUTE_KEYS,
+  APPRAISAL_CATEGORIES,
   APPRAISAL_MODEL,
   APPRAISAL_QUOTE_TTL_SECONDS,
   APPRAISAL_REQUEST_KEYS,
@@ -15,6 +16,7 @@ export {
   parseAppraisalRequest,
   AppraisalInputError,
   type Appraisal,
+  type AppraisalCategory,
   type AppraisalQuote,
   type AppraisalRequest,
   type AppraisalAttributes,
