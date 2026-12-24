@@ -19,6 +19,19 @@ export {
   contractErrorCode,
 } from "./preflight.js";
 export {
+  PREFLIGHT_COST_METRICS,
+  PREFLIGHT_COST_REPORT_VERSION,
+  PreflightCostInputError,
+  summarizePreflightCosts,
+  type PreflightCostFailure,
+  type PreflightCostGroup,
+  type PreflightCostInput,
+  type PreflightCostMetric,
+  type PreflightCostMetrics,
+  type PreflightCostReport,
+  type PreflightMetricSummary,
+} from "./preflight-cost.js";
+export {
   createOzChannelsSubmitter,
   createOzChannelsSubmitterFromEnv,
   type OzChannelsSubmitterConfig,
@@ -26,6 +39,17 @@ export {
   type SubmitSignedTransactionParams,
   type TransactionSubmitter,
 } from "./submitter.js";
+export {
+  TransactionProgressObserver,
+  createTransactionProgressObserver,
+  observeTransactionProgress,
+  type PublicTransactionReference,
+  type TransactionPublicPhase,
+  type TransactionStatusSnapshot,
+  type TransactionProgressObserverOptions,
+  type TransactionStatusTransport,
+  type TransactionProgressOutcome,
+} from "./observer.js";
 export {
   ROUND_CONTRACT_ERRORS,
   ROUND_CONTRACT_ERRORS_BY_NAME,
@@ -70,6 +94,17 @@ export {
   type EscrowConservationTotals,
   type ProveEscrowConservationOptions,
 } from "./conservation.js";
+// Operator-facing explanation of a conservation report (issue #722).
+export {
+  describeEscrowConservation,
+  renderEscrowConservationText,
+  type DescribeEscrowConservationOptions,
+  type EscrowAmountView,
+  type EscrowConservationVerdict,
+  type EscrowConservationView,
+  type EscrowIssueCategory,
+  type EscrowIssueGroupView,
+} from "./conservation-report.js";
 export {
   MAINNET_NETWORK_PASSPHRASE,
   assertEndpointTransportSecurity,
@@ -198,6 +233,15 @@ export {
   type ReceiptEventsVerifyResult,
 } from "./receipt-events.js";
 export {
+  compareReceipts,
+  type ReceiptChange,
+  type ReceiptChangeCategory,
+  type ReceiptChangeValue,
+  type ReceiptComparisonRejection,
+  type ReceiptComparisonResult,
+  type ReceiptComparisonStatus,
+} from "./receipt-compare.js";
+export {
   verifyReceipt,
   type VerificationIssue,
   type VerificationResult,
@@ -241,6 +285,20 @@ export {
   type DashboardSnapshot,
 } from "./status.js";
 
+// Pure diff between two keeper status snapshots (issue #716).
+export {
+  compareRoundIds,
+  diffKeeperStatusSnapshots,
+  type CommonRoundChange,
+  type CompareStatusSnapshotsOptions,
+  type HealthDiff,
+  type MissingRound,
+  type RoundMissingReason,
+  type SideCounts,
+  type StatusDiff,
+  type StatusSnapshot,
+} from "./status-diff.js";
+
 // Fetch client for the keeper status API.
 export {
   KeeperStatusClient,
@@ -255,6 +313,8 @@ export {
   type KeeperReadiness,
   type KeeperNotReadyReason,
   type StatusClientOptions,
+  type GetRoundsOptions,
+  type RoundStatusOutcome,
   fetchKeeperStatus,
 } from "./status-client.js";
 

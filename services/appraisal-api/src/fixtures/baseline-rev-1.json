@@ -1,0 +1,25 @@
+{
+  "schema": "sub-rosa-appraisal-regression/v1",
+  "model": "subrosa-appraisal/v1",
+  "description": "Baseline fixture revision 1: previously recorded appraisal outputs for offline regression comparison.",
+  "records": [
+    {
+      "itemRef": "sub-rosa://grant/42",
+      "inputsHash": "ebbf2b155420d547f8630be982a1f87a11ab0bc3b183cbf57a1c1281779b3c14",
+      "fairValue": 121.42,
+      "suggestedMaxBid": 115.35
+    },
+    {
+      "itemRef": "sub-rosa://rfp/7",
+      "inputsHash": "90c3b982c8855efc6ce9332090f1b1de1b6a95cf27eff2bb052f083b810a7a9b",
+      "fairValue": 343.73,
+      "suggestedMaxBid": 326.54
+    },
+    {
+      "itemRef": "sub-rosa://bounty/11",
+      "inputsHash": "4de149384b972eb7038f932a0cf4f292a8520919ae5ffb079e41d4b4bf99c6e9",
+      "fairValue": 516.85,
+      "suggestedMaxBid": 491.01
+    }
+  ]
+}
