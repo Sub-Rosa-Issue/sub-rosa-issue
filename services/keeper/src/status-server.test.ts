@@ -282,6 +282,8 @@ test("GET /status/backlog tracks scoped queue transitions with zero RPC calls", 
       collectedAt: fakeTime.clock.toISOString(),
     });
 
+    // Store membership alone does not put a round on the live queue.
+    store.addRound("15", { contractId, network, lastStatus: "Open", retryCount: 5 });
     queue.enqueue("10", { contractId, network, lastStatus: "Open" });
     queue.enqueue("11", { contractId, network, lastStatus: "Open" });
     // Rounds from another contract or network stay in the fixture store but

@@ -10,6 +10,7 @@ import {
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
+import { runReconcileCli } from "./reconcile.js";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
 
@@ -107,6 +108,8 @@ export function buildQueueBacklogSummary(
     const inFlight = args.isInFlight
       ? args.isInFlight(round.roundId)
       : round.queueStatus === "in-flight";
+    // A watched round may not yet have entered the live queue.
+    if (!inFlight && args.isQueued && !args.isQueued(round.roundId)) continue;
     if (inFlight) {
       counts.inFlight += 1;
     } else {
@@ -274,6 +277,7 @@ Commands:
   remove <roundId>   Remove a round from the queue
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
+  reconcile          Compare the queue with the checkpoint, read-only (never writes)
 `);
   process.exit(1);
 }
@@ -285,6 +289,16 @@ function main() {
   }
 
   const cmd = args[0];
+  if (cmd === "reconcile") {
+    // Dispatched before the store is built: KeeperStore moves a corrupted file
+    // aside when it loads, and this command must never change a file.
+    process.exitCode = runReconcileCli(args.slice(1), {
+      env: process.env,
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+    return;
+  }
   const store = new KeeperStore();
   const contractId = process.env.ROUND_CONTRACT_ID;
   const network = process.env.NETWORK_PASSPHRASE;
