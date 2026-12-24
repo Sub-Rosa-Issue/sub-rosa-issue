@@ -32,6 +32,16 @@ export {
   type PreflightMetricSummary,
 } from "./preflight-cost.js";
 export {
+  evaluatePreflightBudget,
+  type PreflightBudgetLine,
+  type PreflightBudgetReasonCode,
+  type PreflightBudgetReport,
+  type PreflightBudgetResource,
+  type PreflightBudgetSource,
+  type PreflightBudgetThresholds,
+  type PreflightBudgetUnit,
+} from "./preflight-budget.js";
+export {
   createOzChannelsSubmitter,
   createOzChannelsSubmitterFromEnv,
   type OzChannelsSubmitterConfig,
