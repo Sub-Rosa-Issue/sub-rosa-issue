@@ -59,6 +59,26 @@ describe("replayStatusSnapshots", () => {
     assert.equal(r2.diagnostics[0]!.interval.durationMs, 120_000);
   });
 
+  it("treats a fully revealed round as an expected wait, not a stall", () => {
+    const replay = (revealedCount: number) =>
+      replayStatusSnapshots(
+        [
+          snap("4", "Revealing", revealedCount, "2026-12-01T10:00:00.000Z", { bidderCount: 3 }),
+          snap("4", "Revealing", revealedCount, "2026-12-01T10:05:00.000Z", { bidderCount: 3 }),
+        ],
+        { stallThresholdMs: 60_000 },
+      );
+
+    const complete = replay(3);
+    assert.equal(complete.hasIssues, false);
+    assert.equal(complete.rounds[0]!.stallCount, 0);
+    assert.deepEqual(complete.diagnostics.map((d) => d.code), ["EXPECTED_WAIT"]);
+
+    const oneMissing = replay(2);
+    assert.equal(oneMissing.hasIssues, true);
+    assert.deepEqual(oneMissing.diagnostics.map((d) => d.code), ["STALLED_REVEAL"]);
+  });
+
   it("diagnoses missing observation, decreasing count, recovery, and terminal transition", () => {
     const report = replayStatusSnapshots(
       [

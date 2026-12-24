@@ -54,6 +54,8 @@ export interface RecordedStatusSnapshot {
   readonly roundId: string;
   readonly status: RoundStatus;
   readonly revealedCount: number | null;
+  /** Committed bidders, when recorded. Tells a finished reveal phase from a stalled one. */
+  readonly bidderCount?: number | null;
   readonly updatedAt: string;
   readonly contractId?: string;
   readonly network?: string;
@@ -112,6 +114,7 @@ interface ValidatedObservation {
   readonly roundId: string;
   readonly status: RoundStatus;
   readonly revealedCount: number | null;
+  readonly bidderCount: number | null;
   readonly updatedAt: string;
   readonly timestampMs: number;
   readonly contractId?: string;
@@ -121,6 +124,7 @@ interface ValidatedObservation {
 interface ActiveInterval {
   status: RoundStatus;
   revealedCount: number;
+  bidderCount: number | null;
   from: string;
   fromMs: number;
   to: string;
@@ -270,12 +274,19 @@ function validateSnapshotEntry(
     );
   }
 
+  // Optional and informational: anything but a count means "not recorded".
+  const bidderCount =
+    typeof target.bidderCount === "number" && Number.isSafeInteger(target.bidderCount)
+      ? target.bidderCount
+      : null;
+
   const timestampMs = parseStrictIsoTimestamp(target.updatedAt, index);
 
   return {
     roundId,
     status: status as RoundStatus,
     revealedCount,
+    bidderCount,
     updatedAt: target.updatedAt as string,
     timestampMs,
     ...(entryContractId !== undefined ? { contractId: entryContractId } : {}),
@@ -291,7 +302,12 @@ function classifyUnchangedInterval(
   if (interval.observationCount < 2) return null;
   const durationMs = interval.toMs - interval.fromMs;
 
-  if (interval.status === "Revealing" && durationMs >= stallThresholdMs) {
+  // Once every bidder has revealed the count cannot change, and the contract
+  // only allows `clear` after the reveal deadline. That wait is not a stall.
+  const allRevealed =
+    interval.bidderCount !== null && interval.revealedCount >= interval.bidderCount;
+
+  if (interval.status === "Revealing" && !allRevealed && durationMs >= stallThresholdMs) {
     return {
       roundId,
       code: "STALLED_REVEAL",
@@ -524,6 +540,7 @@ export function replayStatusSnapshots(
         activeInterval = {
           status: obs.status,
           revealedCount: obs.revealedCount,
+          bidderCount: obs.bidderCount,
           from: obs.updatedAt,
           fromMs: obs.timestampMs,
           to: obs.updatedAt,
@@ -555,6 +572,7 @@ export function replayStatusSnapshots(
         activeInterval = {
           status: obs.status,
           revealedCount: obs.revealedCount,
+          bidderCount: obs.bidderCount,
           from: obs.updatedAt,
           fromMs: obs.timestampMs,
           to: obs.updatedAt,
@@ -588,6 +606,7 @@ export function replayStatusSnapshots(
         activeInterval = {
           status: obs.status,
           revealedCount: obs.revealedCount,
+          bidderCount: obs.bidderCount,
           from: obs.updatedAt,
           fromMs: obs.timestampMs,
           to: obs.updatedAt,
@@ -599,12 +618,14 @@ export function replayStatusSnapshots(
         if (activeInterval && activeInterval.status === obs.status) {
           activeInterval.to = obs.updatedAt;
           activeInterval.toMs = obs.timestampMs;
+          activeInterval.bidderCount = obs.bidderCount ?? activeInterval.bidderCount;
           activeInterval.observationCount += 1;
         } else {
           flushInterval();
           activeInterval = {
             status: obs.status,
             revealedCount: obs.revealedCount,
+            bidderCount: obs.bidderCount,
             from: obs.updatedAt,
             fromMs: obs.timestampMs,
             to: obs.updatedAt,

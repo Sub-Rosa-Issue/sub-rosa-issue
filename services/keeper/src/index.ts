@@ -81,6 +81,28 @@ export {
   type WatchCheckpoint,
 } from "./checkpoint.js";
 export {
+  RECONCILE_EXIT,
+  parseCheckpointFile,
+  parseStoreFile,
+  reconcileFiles,
+  reconcileProgress,
+  runReconcileCli,
+  type ReconcileEntry,
+  type ReconcileReport,
+  type UnreadableReport,
+} from "./reconcile.js";
+export {
+  buildQueueBacklogSummary,
+  KeeperQueue,
+  QUEUE_RETRY_BUCKETS,
+  type BuildQueueBacklogSummaryArgs,
+  type KeeperQueueOptions,
+  type QueueBacklogCounts,
+  type QueueBacklogSummary,
+  type QueueRetryBucket,
+  type QueueRetryBuckets,
+} from "./queue.js";
+export {
   createStatusServer,
   createStatusHandler,
   withGracefulShutdown,
@@ -108,6 +130,19 @@ export {
   type ResumeCheckpointParams,
   type RunWatchLoopParams,
 } from "./watch-loop.js";
+export {
+  WatchDiagnosticHistory,
+  emptyRoundAttemptsView,
+  DEFAULT_WATCH_DIAGNOSTIC_CAPACITY,
+  DEFAULT_WATCH_ATTEMPTS_PAGE_SIZE,
+  type RecordWatchAttemptInput,
+  type RoundAttemptsPageOptions,
+  type RoundAttemptsView,
+  type WatchAttemptOutcome,
+  type WatchAttemptRecord,
+  type WatchAttemptStep,
+  type WatchDiagnosticHistoryOptions,
+} from "./watch-diagnostics.js";
 export {
   DEFAULT_STALL_THRESHOLD_MS,
   MAX_REPLAY_BYTES,
