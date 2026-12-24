@@ -487,7 +487,7 @@ export type QuoteComparisonMismatch =
 export interface QuoteComparison {
   /** True when every applicable check passed. */
   ok: boolean;
-  /** Every mismatch found, in a stable order: asset, destination, price, expiry. */
+  /** Every mismatch found, once each, in a stable order: missing fields, asset, destination, price, expiry. */
   mismatches: QuoteComparisonMismatch[];
 }
 
@@ -507,24 +507,29 @@ export function comparePaymentQuote(
   expected: NonNullable<PaidClientConfig["expectedQuote"]>,
   nowSeconds: number = systemClock.nowSeconds(),
 ): QuoteComparison {
-  const mismatches: QuoteComparisonMismatch[] = [];
+  const mismatches = new Set<QuoteComparisonMismatch>();
 
   const accepts = paymentRequired.accepts;
-  if (!Array.isArray(accepts) || accepts.length === 0) {
+  const entry = (Array.isArray(accepts) ? accepts[0] : undefined) as AcceptsEntry | null | undefined;
+  if (typeof entry !== "object" || entry === null) {
     return { ok: false, mismatches: ["QUOTE_INVALID"] };
   }
-  const entry = accepts[0] as AcceptsEntry;
+
+  // A quote without an asset or destination is refused before any comparison.
+  const asset = typeof entry.asset === "string" ? entry.asset : "";
+  const payTo = typeof entry.payTo === "string" ? entry.payTo : "";
+  if (!asset || !payTo) {
+    mismatches.add("QUOTE_INVALID");
+  }
 
   // Asset
-  const asset = typeof entry.asset === "string" ? entry.asset : "";
-  if (expected.asset !== undefined && (!asset || asset !== expected.asset)) {
-    mismatches.push("QUOTE_ASSET_MISMATCH");
+  if (asset && expected.asset !== undefined && asset !== expected.asset) {
+    mismatches.add("QUOTE_ASSET_MISMATCH");
   }
 
   // Destination
-  const payTo = typeof entry.payTo === "string" ? entry.payTo : "";
-  if (expected.destination !== undefined && (!payTo || payTo !== expected.destination)) {
-    mismatches.push("QUOTE_DESTINATION_MISMATCH");
+  if (payTo && expected.destination !== undefined && payTo !== expected.destination) {
+    mismatches.add("QUOTE_DESTINATION_MISMATCH");
   }
 
   // Price / cap — same normalization and threshold as assertPaymentQuoteAllowed.
@@ -536,33 +541,33 @@ export function comparePaymentQuote(
     amount = undefined;
   }
   if (amount === undefined || amount > expected.maxAmountStroops) {
-    mismatches.push("QUOTE_EXCEEDS_CAP");
+    mismatches.add("QUOTE_EXCEEDS_CAP");
   }
 
   // Expiry — same boundary semantics as assertPaymentQuoteAllowed: only strictly
   // past expiry counts; `expiresAt === now` is still valid.
   if (expected.expiresAt !== undefined) {
     if (!Number.isSafeInteger(expected.expiresAt) || expected.expiresAt < 0) {
-      mismatches.push("QUOTE_INVALID");
+      mismatches.add("QUOTE_INVALID");
     } else if (nowSeconds > expected.expiresAt) {
-      mismatches.push("QUOTE_EXPIRED");
+      mismatches.add("QUOTE_EXPIRED");
     }
   }
   const timeout = entry.maxTimeoutSeconds;
   if (typeof timeout === "number") {
     if (!Number.isFinite(timeout) || timeout <= 0) {
-      mismatches.push("QUOTE_EXPIRED");
+      mismatches.add("QUOTE_EXPIRED");
     }
     const extraExpires =
       entry.extra && typeof entry.extra.expiresAt === "number"
         ? (entry.extra.expiresAt as number)
         : undefined;
     if (extraExpires !== undefined && nowSeconds > extraExpires) {
-      mismatches.push("QUOTE_EXPIRED");
+      mismatches.add("QUOTE_EXPIRED");
     }
   }
 
-  return { ok: mismatches.length === 0, mismatches };
+  return { ok: mismatches.size === 0, mismatches: [...mismatches] };
 }
 function assertUrlHasNoCredentials(rawUrl: string, label: string): void {
   let parsed: URL;

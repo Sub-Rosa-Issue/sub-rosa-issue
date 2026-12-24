@@ -163,6 +163,32 @@ describe("comparePaymentQuote — expiry boundary", () => {
     assertThrowsCode(base402({ maxTimeoutSeconds: 0 }), expected, "QUOTE_EXPIRED");
   });
 
+  test("a missing asset or destination is invalid even without an expected value", () => {
+    const capOnly = { maxAmountStroops: 1_000_000n, nowSeconds: NOW };
+    for (const field of ["asset", "payTo"] as const) {
+      const fixture = base402({ [field]: undefined });
+      assert.deepEqual(comparePaymentQuote(fixture, capOnly, NOW).mismatches, ["QUOTE_INVALID"]);
+      assert.throws(
+        () => assertPaymentQuoteAllowed(fixture, capOnly),
+        (e: unknown) => e instanceof AppraisalQuoteRefusalError && e.code === "QUOTE_INVALID",
+      );
+    }
+  });
+
+  test("a non-object accepts entry is invalid", () => {
+    const fixture = { accepts: [null] } as unknown as { accepts: QuoteEntry[] };
+    assert.deepEqual(comparePaymentQuote(fixture, expected, NOW).mismatches, ["QUOTE_INVALID"]);
+  });
+
+  test("an expiry that failed twice is reported once", () => {
+    const result = comparePaymentQuote(
+      base402({ extra: { expiresAt: NOW - 5 } }),
+      { ...expected, expiresAt: NOW - 1 },
+      NOW,
+    );
+    assert.deepEqual(result.mismatches, ["QUOTE_EXPIRED"]);
+  });
+
   test("no accepts entry is invalid", () => {
     const result = comparePaymentQuote({ accepts: [] }, expected, NOW);
     assert.equal(result.ok, false);

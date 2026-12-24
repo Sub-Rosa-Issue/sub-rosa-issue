@@ -16,8 +16,12 @@
 // Example expected-settings JSON:
 //   { "asset": "USDC", "destination": "G...", "maxAmountStroops": 1000000, "expiresAt": 1700000060 }
 
-import { comparePaymentQuote } from "../src/client.js";
 import { readFileSync } from "node:fs";
+
+import { writeData } from "@sub-rosa/logging";
+import { normalizeError } from "@sub-rosa/logging/errors";
+
+import { comparePaymentQuote } from "../src/client.js";
 
 type CliArgs = {
   fixture?: string;
@@ -122,7 +126,7 @@ function setArg(args: CliArgs, key: string, value: string): void {
 }
 
 function fail(message: string): never {
-  console.error(`compare-quote: ${message}`);
+  process.stderr.write(`compare-quote: ${message}\n`);
   process.exit(1);
 }
 
@@ -166,7 +170,7 @@ function buildExpected(args: CliArgs): NonNullable<Parameters<typeof comparePaym
     try {
       raw = JSON.parse(readFileSync(args.expected, "utf8"));
     } catch (cause) {
-      fail(`could not read --expected ${args.expected}: ${(cause as Error).message}`);
+      fail(`could not read --expected ${args.expected}: ${normalizeError(cause).message}`);
     }
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       fail(`--expected ${args.expected} must be a JSON object`);
@@ -238,7 +242,7 @@ function loadFixture(path: string): Parameters<typeof comparePaymentQuote>[0] {
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (cause) {
-    fail(`could not read --fixture ${path}: ${(cause as Error).message}`);
+    fail(`could not read --fixture ${path}: ${normalizeError(cause).message}`);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     fail(`--fixture ${path} must be a JSON object`);
@@ -257,13 +261,13 @@ function main() {
   const result = comparePaymentQuote(fixture, expected, nowSeconds);
 
   if (args.json) {
-    console.log(JSON.stringify(result, null, 2));
+    writeData(JSON.stringify(result, null, 2));
   } else if (result.ok) {
-    console.log("OK — proposed quote matches expectations");
+    writeData("OK — proposed quote matches expectations");
   } else {
-    console.log("MISMATCH — proposed quote does not match expectations:");
+    writeData("MISMATCH — proposed quote does not match expectations:");
     for (const code of result.mismatches) {
-      console.log(`  - ${code}`);
+      writeData(`  - ${code}`);
     }
   }
 

@@ -122,6 +122,27 @@ pnpm --filter @sub-rosa/receipt-cli receipt export 1
 pnpm --filter @sub-rosa/receipt-cli receipt verify round-1-receipt.json
 ```
 
+### Compare two exports offline
+
+Two exports of one round can differ harmlessly (export timestamp, artifact
+checksum) while a changed participant set, event log, or outcome is material.
+`compare` verifies both files offline first, requires matching network,
+contract, and round, then reports a stable, categorised diff. Nonces and
+sealed evidence payloads are never printed; a change there is reported with
+redacted values only.
+
+```bash
+pnpm --filter @sub-rosa/receipt-cli receipt compare left.json right.json
+pnpm --filter @sub-rosa/receipt-cli receipt compare left.json right.json --json
+```
+
+Results are distinct: `equivalent` (exit 0, only export metadata differs),
+`changed` (exit 1, material differences with stable field paths such as
+`events[0].ledger` or `winningValue`), and `rejected` (exit 2, either input
+failed verification or the receipts describe a different
+network/contract/round). Programmatically, the same helper is
+`compareReceipts(left, right)` from `@sub-rosa/sdk`.
+
 ### Programmatic (TypeScript)
 
 ```ts

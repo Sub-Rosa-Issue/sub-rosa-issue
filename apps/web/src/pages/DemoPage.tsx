@@ -13,6 +13,7 @@ import { MandateCapLab } from "../components/MandateCapLab";
 import { ObserverView } from "../components/ObserverView";
 import { OutcomePanel } from "../components/OutcomePanel";
 import { SettlementRail } from "../components/SettlementRail";
+import { LiveSettlementCard } from "../components/dashboard/LiveSettlementCard";
 import type { UseCase, UseCaseId } from "../config/useCases";
 import { USE_CASES } from "../config/useCases";
 import { DEMO_TRACE } from "../demo/trace";
@@ -21,6 +22,7 @@ import { motionEnabled } from "../lib/reduced-motion";
 import {
   COMMIT_DURATION_PRESETS,
   CONTRACT_ID,
+  NETWORK,
   DEFAULT_COMMIT_DURATION_SECONDS,
   DEFAULT_ROUND_ID,
   formatDemoAmount,
@@ -708,6 +710,13 @@ function LivePanel({
           );
         })()
       ) : null}
+
+      <LiveSettlementCard
+        key={NETWORK + ":" + String(roundId)}
+        live={live}
+        network={NETWORK}
+        roundId={roundId == null ? null : roundId.toString()}
+      />
 
       <section className="live-state">
         <div>
