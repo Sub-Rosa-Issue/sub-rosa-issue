@@ -12,7 +12,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let hook: UseDashboardDataResult;
 let refetches = 0;
 mock.module(new URL("../hooks/useDashboardData.ts", import.meta.url).href, {
-  namedExports: { useDashboardData: () => hook },
+  namedExports: { useDashboardData: () => hook, isStale: () => false },
 });
 // chain.ts loads the wallet SDKs, which the dashboard does not use.
 mock.module(new URL("../lib/chain.ts", import.meta.url).href, {
@@ -32,6 +32,7 @@ async function render(overrides: Partial<UseDashboardDataResult>) {
   hook = {
     data: null,
     snapshot: null,
+    freshness: null,
     loading: false,
     error: null,
     stale: false,
