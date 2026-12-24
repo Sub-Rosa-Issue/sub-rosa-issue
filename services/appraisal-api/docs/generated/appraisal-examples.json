@@ -1,0 +1,368 @@
+{
+  "catalogVersion": 1,
+  "model": "subrosa-appraisal/v1",
+  "cases": [
+    {
+      "id": "default-attributes",
+      "title": "Default attribute scores",
+      "description": "Omitting scores applies 50 to quality, demand, scarcity, and risk.",
+      "request": {
+        "itemRef": "example://default-attributes",
+        "basePrice": 100,
+        "attributes": {}
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://default-attributes",
+        "inputsHash": "f685a95d14e9254cce70d64d2d3d9f3b00f97a25270b91c50bdc002b79a94138",
+        "fairValue": 80,
+        "low": 60,
+        "high": 100,
+        "confidence": 0.5,
+        "suggestedMaxBid": 70,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.8",
+          "category 'none' multiplier ×1",
+          "0/4 attributes supplied → confidence 0.5",
+          "suggested max bid is fair value × 0.88 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "quality-only",
+      "title": "Higher quality",
+      "description": "Changes only quality from the default score.",
+      "request": {
+        "itemRef": "example://quality-only",
+        "basePrice": 100,
+        "attributes": {
+          "quality": 80
+        }
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://quality-only",
+        "inputsHash": "bf5b33f3246a9237c269be8266df74d33f532e91d3bd7d8585f56b19fb385c56",
+        "fairValue": 104,
+        "low": 84.76,
+        "high": 123.24,
+        "confidence": 0.63,
+        "suggestedMaxBid": 93.03,
+        "rationale": [
+          "base 100 USDC scaled by quality×1.3, demand×1, scarcity×1, risk×0.8",
+          "category 'none' multiplier ×1",
+          "1/4 attributes supplied → confidence 0.63",
+          "suggested max bid is fair value × 0.89 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "demand-only",
+      "title": "Higher demand",
+      "description": "Changes only demand from the default score.",
+      "request": {
+        "itemRef": "example://demand-only",
+        "basePrice": 100,
+        "attributes": {
+          "demand": 80
+        }
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://demand-only",
+        "inputsHash": "d0150130b29f0c6cbf629e08fb021558b3e95abdbcdb56c5487fbb61e90a4b9a",
+        "fairValue": 99.2,
+        "low": 80.85,
+        "high": 117.55,
+        "confidence": 0.63,
+        "suggestedMaxBid": 88.73,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1.24, scarcity×1, risk×0.8",
+          "category 'none' multiplier ×1",
+          "1/4 attributes supplied → confidence 0.63",
+          "suggested max bid is fair value × 0.89 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "scarcity-only",
+      "title": "Higher scarcity",
+      "description": "Changes only scarcity from the default score.",
+      "request": {
+        "itemRef": "example://scarcity-only",
+        "basePrice": 100,
+        "attributes": {
+          "scarcity": 80
+        }
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://scarcity-only",
+        "inputsHash": "9ab140279e5c7818922b81e459e3e39ae0283f96232ada4b28430f261460d405",
+        "fairValue": 94.4,
+        "low": 76.94,
+        "high": 111.86,
+        "confidence": 0.63,
+        "suggestedMaxBid": 84.44,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1.18, risk×0.8",
+          "category 'none' multiplier ×1",
+          "1/4 attributes supplied → confidence 0.63",
+          "suggested max bid is fair value × 0.89 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "risk-only",
+      "title": "Higher risk",
+      "description": "Changes only risk from the default score.",
+      "request": {
+        "itemRef": "example://risk-only",
+        "basePrice": 100,
+        "attributes": {
+          "risk": 80
+        }
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://risk-only",
+        "inputsHash": "7ca6edc67c7183d198c7cf662d56a951230cc1d88b949eded5df93d2c9e087b5",
+        "fairValue": 68,
+        "low": 55.42,
+        "high": 80.58,
+        "confidence": 0.63,
+        "suggestedMaxBid": 60.83,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.68",
+          "category 'none' multiplier ×1",
+          "1/4 attributes supplied → confidence 0.63",
+          "suggested max bid is fair value × 0.89 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "minimum-scores",
+      "title": "Minimum attribute boundaries",
+      "description": "All supported scores at the inclusive lower bound.",
+      "request": {
+        "itemRef": "example://minimum-scores",
+        "basePrice": 100,
+        "attributes": {
+          "quality": 0,
+          "demand": 0,
+          "scarcity": 0,
+          "risk": 0
+        }
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://minimum-scores",
+        "inputsHash": "c83521d256f2f4f87aa4434963e674d4a5533f3e1ee8dc8c1c08040a8e231929",
+        "fairValue": 21,
+        "low": 21,
+        "high": 21,
+        "confidence": 1,
+        "suggestedMaxBid": 19.95,
+        "rationale": [
+          "base 100 USDC scaled by quality×0.5, demand×0.6, scarcity×0.7, risk×1",
+          "category 'none' multiplier ×1",
+          "4/4 attributes supplied → confidence 1",
+          "suggested max bid is fair value × 0.95 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "maximum-scores",
+      "title": "Maximum attribute boundaries",
+      "description": "All supported scores at the inclusive upper bound.",
+      "request": {
+        "itemRef": "example://maximum-scores",
+        "basePrice": 100,
+        "attributes": {
+          "quality": 100,
+          "demand": 100,
+          "scarcity": 100,
+          "risk": 100
+        }
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://maximum-scores",
+        "inputsHash": "aea1cbeb99fa1a4fce39de747257ee7b4c30ccc7ee072856d6b00f1cf20406ee",
+        "fairValue": 163.8,
+        "low": 163.8,
+        "high": 163.8,
+        "confidence": 1,
+        "suggestedMaxBid": 155.61,
+        "rationale": [
+          "base 100 USDC scaled by quality×1.5, demand×1.4, scarcity×1.3, risk×0.6",
+          "category 'none' multiplier ×1",
+          "4/4 attributes supplied → confidence 1",
+          "suggested max bid is fair value × 0.95 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "category-grant",
+      "title": "Grant category",
+      "description": "Uses the grant category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-grant",
+        "basePrice": 100,
+        "category": "grant",
+        "attributes": {}
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://category-grant",
+        "inputsHash": "0ea3f7c4e2d9eb6a81fe34418c74989eef466562fcf9d298f7eacf53015fffe6",
+        "fairValue": 80,
+        "low": 60,
+        "high": 100,
+        "confidence": 0.5,
+        "suggestedMaxBid": 70,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.8",
+          "category 'grant' multiplier ×1",
+          "0/4 attributes supplied → confidence 0.5",
+          "suggested max bid is fair value × 0.88 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "category-rfp",
+      "title": "RFP category",
+      "description": "Uses the RFP category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-rfp",
+        "basePrice": 100,
+        "category": "rfp",
+        "attributes": {}
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://category-rfp",
+        "inputsHash": "c6bce4038a3ed384ef0f5ab94f1c80d3e6ae207ab393ed3047ad645b09a63ae1",
+        "fairValue": 84,
+        "low": 63,
+        "high": 105,
+        "confidence": 0.5,
+        "suggestedMaxBid": 73.5,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.8",
+          "category 'rfp' multiplier ×1.05",
+          "0/4 attributes supplied → confidence 0.5",
+          "suggested max bid is fair value × 0.88 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "category-bounty",
+      "title": "Bounty category",
+      "description": "Uses the bounty category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-bounty",
+        "basePrice": 100,
+        "category": "bounty",
+        "attributes": {}
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://category-bounty",
+        "inputsHash": "164d81d7debde6a89a4f4760a4a89863113682e6bd6228345ca8a9935af794b0",
+        "fairValue": 76,
+        "low": 57,
+        "high": 95,
+        "confidence": 0.5,
+        "suggestedMaxBid": 66.5,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.8",
+          "category 'bounty' multiplier ×0.95",
+          "0/4 attributes supplied → confidence 0.5",
+          "suggested max bid is fair value × 0.88 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "category-spectrum",
+      "title": "Spectrum category",
+      "description": "Uses the spectrum category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-spectrum",
+        "basePrice": 100,
+        "category": "spectrum",
+        "attributes": {}
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://category-spectrum",
+        "inputsHash": "e22b3f4a6e80ba08c25985c231c9505af6c2c7c2fa29198ad955be2ef2d9419c",
+        "fairValue": 100,
+        "low": 75,
+        "high": 125,
+        "confidence": 0.5,
+        "suggestedMaxBid": 87.5,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.8",
+          "category 'spectrum' multiplier ×1.25",
+          "0/4 attributes supplied → confidence 0.5",
+          "suggested max bid is fair value × 0.88 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "category-procurement",
+      "title": "Procurement category",
+      "description": "Uses the procurement category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-procurement",
+        "basePrice": 100,
+        "category": "procurement",
+        "attributes": {}
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://category-procurement",
+        "inputsHash": "21ddd9ba9128cb458ebc3362b6b162cf528dbac938fccaf3fdbd8bf3558865c8",
+        "fairValue": 88,
+        "low": 66,
+        "high": 110,
+        "confidence": 0.5,
+        "suggestedMaxBid": 77,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.8",
+          "category 'procurement' multiplier ×1.1",
+          "0/4 attributes supplied → confidence 0.5",
+          "suggested max bid is fair value × 0.88 to preserve margin"
+        ]
+      }
+    },
+    {
+      "id": "category-collectible",
+      "title": "Collectible category",
+      "description": "Uses the collectible category multiplier with default scores.",
+      "request": {
+        "itemRef": "example://category-collectible",
+        "basePrice": 100,
+        "category": "collectible",
+        "attributes": {}
+      },
+      "appraisal": {
+        "model": "subrosa-appraisal/v1",
+        "itemRef": "example://category-collectible",
+        "inputsHash": "a4825be0bd89c4df8017081614630530f771b93ff683dc1418ee06b305920e8d",
+        "fairValue": 112,
+        "low": 84,
+        "high": 140,
+        "confidence": 0.5,
+        "suggestedMaxBid": 98,
+        "rationale": [
+          "base 100 USDC scaled by quality×1, demand×1, scarcity×1, risk×0.8",
+          "category 'collectible' multiplier ×1.4",
+          "0/4 attributes supplied → confidence 0.5",
+          "suggested max bid is fair value × 0.88 to preserve margin"
+        ]
+      }
+    }
+  ]
+}

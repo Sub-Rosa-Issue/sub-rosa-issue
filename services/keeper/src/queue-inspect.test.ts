@@ -157,11 +157,37 @@ describe("inspectQueuedWork", () => {
         owner: "worker-a",
         expiresAtMs: 1_700_000_060_000,
       });
-      // Leases are keyed by round id, so both tied records see the same lease.
+      // Neither record names a contract, so both see the lease held on round 1.
       assert.deepEqual(items[0].lease, {
         owner: "worker-a",
         expiresAtMs: 1_700_000_060_000,
       });
+    });
+  });
+
+  it("shows a lease only on the round of the same contract and network", () => {
+    const lease = (contractId: string, network: string, owner: string) =>
+      [
+        `${contractId}|${network}|7`,
+        { owner, roundId: "7", contractId, network, expiresAtMs: 1_700_000_060_000 },
+      ] as const;
+    const rounds: StoreEntries = [
+      ["7", { roundId: "7", contractId: "CA", network: "net", lastStatus: "Open", retryCount: 0 }],
+    ];
+    const leaseOf = (leases: StoreEntries) => {
+      let found: unknown;
+      withStore(rounds, leases, (storePath) => {
+        const page = inspectQueuedWork({ storePath, rounds: ["7"], logger: NO_LOG });
+        found = page.groups[0].items[0].lease;
+      });
+      return found;
+    };
+
+    const others = [lease("CB", "net", "worker-b"), lease("CA", "other", "worker-c")];
+    assert.equal(leaseOf(others), null);
+    assert.deepEqual(leaseOf([...others, lease("CA", "net", "worker-a")]), {
+      owner: "worker-a",
+      expiresAtMs: 1_700_000_060_000,
     });
   });
 
@@ -376,7 +402,7 @@ describe("inspectQueuedWork", () => {
   });
 });
 
-describe("queue CLI inspect", () => {
+describe("queue CLI inspect-work", () => {
   const cwd = new URL("..", import.meta.url);
 
   it("prints paged JSON for a round selection", () => {
@@ -387,7 +413,7 @@ describe("queue CLI inspect", () => {
       const before = fs.readFileSync(storePath, "utf-8");
       const result = spawnSync(
         process.execPath,
-        ["--import", "tsx", "src/queue.ts", "inspect", "1,2", "--limit", "2", "--json"],
+        ["--import", "tsx", "src/queue.ts", "inspect-work", "1,2", "--limit", "2", "--json"],
         {
           cwd,
           env: { ...process.env, KEEPER_STORE_PATH: storePath },
@@ -407,7 +433,7 @@ describe("queue CLI inspect", () => {
           "--import",
           "tsx",
           "src/queue.ts",
-          "inspect",
+          "inspect-work",
           "1,2",
           "--limit",
           "2",
@@ -437,7 +463,7 @@ describe("queue CLI inspect", () => {
       writeRawStore(storePath, [], []);
       const invalid = spawnSync(
         process.execPath,
-        ["--import", "tsx", "src/queue.ts", "inspect", "not-a-round"],
+        ["--import", "tsx", "src/queue.ts", "inspect-work", "not-a-round"],
         {
           cwd,
           env: { ...process.env, KEEPER_STORE_PATH: storePath },
@@ -449,7 +475,7 @@ describe("queue CLI inspect", () => {
 
       const empty = spawnSync(
         process.execPath,
-        ["--import", "tsx", "src/queue.ts", "inspect", "7"],
+        ["--import", "tsx", "src/queue.ts", "inspect-work", "7"],
         {
           cwd,
           env: { ...process.env, KEEPER_STORE_PATH: storePath },

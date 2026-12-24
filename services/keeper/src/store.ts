@@ -6,7 +6,6 @@ import * as fs from "fs";
 import * as path from "path";
 import { randomUUID } from "node:crypto";
 import { systemClock, type Clock } from "@sub-rosa/time";
-import type { KeeperDryRunPhase } from "./dry-run.js";
 
 export interface WatchedRound {
   roundId: string;
@@ -69,6 +68,9 @@ export const DEFAULT_LEASE_MS = 120_000;
 
 export type RoundIdInput = bigint | number | string;
 
+/** Default queue path, overridable with `KEEPER_STORE_PATH`. */
+export const DEFAULT_STORE_PATH = ".keeper-store.json";
+
 /** Fresh owner id for a watcher process. */
 export function generateLeaseOwner(): string {
   return `keeper-${process.pid}-${randomUUID()}`;
@@ -93,7 +95,7 @@ function leaseKey(scope: LeaseScope, roundId: string): string {
  * network matches anything, so a lease recorded without scope information
  * still blocks every claim for that round.
  */
-function scopesOverlap(a: LeaseScope, b: LeaseScope): boolean {
+export function scopesOverlap(a: LeaseScope, b: LeaseScope): boolean {
   const contractOverlap =
     a.contractId === undefined ||
     b.contractId === undefined ||
@@ -340,7 +342,7 @@ export class KeeperStore {
     private readonly clock: Clock = systemClock,
   ) {
     this.storePath =
-      storePath || process.env.KEEPER_STORE_PATH || ".keeper-store.json";
+      storePath || process.env.KEEPER_STORE_PATH || DEFAULT_STORE_PATH;
     this.data = this.loadStore();
   }
 

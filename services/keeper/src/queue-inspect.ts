@@ -13,8 +13,8 @@ import {
   compareRoundIds,
   normalizeRoundId,
   readStoreSnapshot,
+  scopesOverlap,
   type RoundIdInput,
-  type RoundLease,
   type WatchedRound,
 } from "./store.js";
 
@@ -292,22 +292,25 @@ export function inspectQueuedWork(
   const snapshot = readStoreSnapshot(options.storePath, options.logger);
   const rounds = selection === "all" ? undefined : new Set(selection);
 
-  const leasesByRound = new Map<string, RoundLease>();
-  for (const lease of snapshot.leases) {
-    if (!leasesByRound.has(lease.roundId)) leasesByRound.set(lease.roundId, lease);
-  }
-
   const allItems: QueuedWorkItem[] = snapshot.rounds
     .filter(
       ({ round }) => rounds === undefined || rounds.has(round.roundId),
     )
     .map(({ round, sourceIndex }) => {
-      const lease = leasesByRound.get(round.roundId);
+      const contractId =
+        typeof round.contractId === "string" ? round.contractId : undefined;
+      const network = typeof round.network === "string" ? round.network : undefined;
+      // Deployments can share a store, so the round id alone does not identify
+      // the lease: match its contract and network the way KeeperStore does.
+      const lease = snapshot.leases.find(
+        (candidate) =>
+          candidate.roundId === round.roundId &&
+          scopesOverlap(candidate, { contractId, network }),
+      );
       return {
         roundId: round.roundId,
-        contractId:
-          typeof round.contractId === "string" ? round.contractId : null,
-        network: typeof round.network === "string" ? round.network : null,
+        contractId: contractId ?? null,
+        network: network ?? null,
         step: stepForRound(round),
         state: stateForRound(round),
         status: typeof round.lastStatus === "string" ? round.lastStatus : "Unknown",
