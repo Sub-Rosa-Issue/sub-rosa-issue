@@ -4,7 +4,12 @@ import { test } from "node:test";
 
 import { Keypair } from "@stellar/stellar-sdk";
 
-import { bidFromAppraisal, createSessionMandate, usdcToStroops } from "./mandate.js";
+import {
+  bidFromAppraisal,
+  createSessionMandate,
+  remainingAppraisalSpend,
+  usdcToStroops,
+} from "./mandate.js";
 import { createFakeTime } from "@sub-rosa/time";
 
 test("two agents with different appraisal inputs produce different bid sizes under same cap", () => {
@@ -37,7 +42,12 @@ test("two agents with different appraisal inputs produce different bid sizes und
   assert.ok(b2.bidValue <= usdcToStroops(200));
 });
 
-import { runBidderAgent, type BidderDependencies, type BidderAgentConfig } from "./bidder.js";
+import {
+  previewMandateScenarios,
+  runBidderAgent,
+  type BidderDependencies,
+  type BidderAgentConfig,
+} from "./bidder.js";
 import type { Round } from "@sub-rosa/sdk";
 import { APPRAISAL_MODEL } from "@sub-rosa/appraisal-api";
 
@@ -127,6 +137,88 @@ test("matching inputs within the window retain successful bidder flow", async ()
   assert.deepEqual(f.calls, { paid: 1, sealed: 1, committed: 1 });
   assert.equal(result.bidder, f.config.mandate.sessionKey);
   assert.equal(result.bidValue, usdcToStroops(50));
+});
+
+test("mandate preview reports exact independent scenario constraints", () => {
+  const { clock } = createFakeTime(1_700_000_000_000);
+  const now = clock.nowSeconds();
+  const { mandate } = createSessionMandate({
+    principalSecret: Keypair.random().secret(),
+    contractId: "C".repeat(56),
+    roundId: 7n,
+    itemRef: "sub-rosa://preview",
+    basePriceUsdc: 100,
+    maxBidStroops: usdcToStroops(100),
+    maxEscrowStroops: usdcToStroops(120),
+    maxAppraisalSpendStroops: usdcToStroops(1),
+    appraisalPriceStroops: usdcToStroops(0.1),
+    commitDeadline: now + 3600,
+    clock,
+  });
+
+  const preview = previewMandateScenarios({
+    mandate,
+    now,
+    spentSoFarStroops: usdcToStroops(0.4),
+    appraisalResults: [
+      { label: "below", suggestedMaxBid: 99.9999999 },
+      { label: "at", suggestedMaxBid: 100 },
+      { label: "above", suggestedMaxBid: 100.0000001 },
+    ],
+  });
+
+  assert.equal(preview[0].proposedBidStroops, usdcToStroops(99.9999999));
+  assert.equal(preview[0].permittedBidStroops, preview[0].proposedBidStroops);
+  assert.equal(preview[0].bindingRestriction, "none");
+  assert.equal(preview[1].permittedBidStroops, usdcToStroops(100));
+  assert.equal(preview[1].bindingRestriction, "none");
+  assert.equal(preview[2].permittedBidStroops, usdcToStroops(100));
+  assert.equal(preview[2].bindingRestriction, "max-bid");
+  assert.equal(
+    preview[2].remainingAppraisalAllowanceStroops,
+    remainingAppraisalSpend(mandate, usdcToStroops(0.4)),
+  );
+  assert.equal(
+    preview[2].permittedBidStroops,
+    bidFromAppraisal(100.0000001, mandate).bidValue,
+  );
+});
+
+test("mandate preview reports expired and exhausted allowance restrictions", () => {
+  const { clock } = createFakeTime(1_700_000_000_000);
+  const now = clock.nowSeconds();
+  const { mandate } = createSessionMandate({
+    principalSecret: Keypair.random().secret(),
+    contractId: "C".repeat(56),
+    roundId: 7n,
+    itemRef: "sub-rosa://preview",
+    basePriceUsdc: 100,
+    maxBidStroops: usdcToStroops(100),
+    maxEscrowStroops: usdcToStroops(120),
+    maxAppraisalSpendStroops: usdcToStroops(1),
+    appraisalPriceStroops: usdcToStroops(0.1),
+    commitDeadline: now + 3600,
+    clock,
+  });
+
+  const expired = previewMandateScenarios({
+    mandate,
+    now: mandate.expiresAt + 1,
+    spentSoFarStroops: 0n,
+    appraisalResults: [{ label: "expired", suggestedMaxBid: 50 }],
+  });
+  assert.equal(expired[0].permittedBidStroops, 0n);
+  assert.equal(expired[0].bindingRestriction, "mandate-expired");
+
+  const exhausted = previewMandateScenarios({
+    mandate,
+    now,
+    spentSoFarStroops: usdcToStroops(1),
+    appraisalResults: [{ label: "exhausted", suggestedMaxBid: 50 }],
+  });
+  assert.equal(exhausted[0].permittedBidStroops, 0n);
+  assert.equal(exhausted[0].bindingRestriction, "appraisal-spend-exhausted");
+  assert.equal(exhausted[0].remainingAppraisalAllowanceStroops, 0n);
 });
 
 test("commit status reports pending then committed only after the SDK commit resolves", async () => {

@@ -33,6 +33,7 @@ async function render(overrides: Partial<UseDashboardDataResult>) {
     data: null,
     snapshot: null,
     freshness: null,
+    source: "fixture",
     loading: false,
     error: null,
     stale: false,

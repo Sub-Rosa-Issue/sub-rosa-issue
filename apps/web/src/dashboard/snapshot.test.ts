@@ -8,6 +8,10 @@ import {
   classifyPhase,
   redactKeeperError,
   buildDashboardSnapshot,
+  buildDashboardSummary,
+  dashboardSummaryKey,
+  serializeDashboardSummary,
+  serializeDashboardSummaryForDownload,
 } from "./snapshot";
 
 // ---------------------------------------------------------------------------
@@ -177,4 +181,74 @@ test("does not open a network port (pure data transformation)", () => {
   // confirms we reached the end without I/O.
   const snap = buildDashboardSnapshot(DASHBOARD_FIXTURE, false, false);
   assert.ok(typeof snap.phase === "string");
+});
+
+// ---------------------------------------------------------------------------
+// Dashboard summary projection
+// ---------------------------------------------------------------------------
+
+test("dashboard summary uses an explicit privacy-preserving field list", () => {
+  const summary = buildDashboardSummary(DASHBOARD_FIXTURE, "fixture", false);
+  assert.deepEqual(Object.keys(summary), [
+    "version",
+    "source",
+    "network",
+    "round",
+    "phase",
+    "participation",
+    "freshness",
+  ]);
+  assert.equal(summary.version, 1);
+  assert.equal(summary.source, "fixture");
+  assert.equal(summary.round.id, DASHBOARD_FIXTURE.meta.roundId);
+  assert.equal(summary.round.status, "Settled");
+  assert.equal(summary.phase, "complete");
+  assert.deepEqual(summary.participation, {
+    total: 2,
+    committed: 2,
+    revealed: 2,
+    valid: 2,
+    settled: 2,
+  });
+  assert.deepEqual(summary.freshness, {
+    fetchedAt: DASHBOARD_FIXTURE.meta.fetchedAt,
+    stale: false,
+  });
+
+  const json = serializeDashboardSummary(summary);
+  assert.doesNotMatch(json, /address|bidUsdc|escrowUsdc|error|note/i);
+});
+
+test("dashboard summary distinguishes live and fixture sources", () => {
+  const fixture = buildDashboardSummary(DASHBOARD_FIXTURE, "fixture", false);
+  const live = buildDashboardSummary(DASHBOARD_FIXTURE, "live", true);
+  assert.equal(fixture.source, "fixture");
+  assert.equal(live.source, "live");
+  assert.equal(live.freshness.stale, true);
+});
+
+test("dashboard summary preserves sealed and settled round statuses", () => {
+  const sealedData: DashboardData = {
+    ...DASHBOARD_FIXTURE,
+    round: { ...DASHBOARD_FIXTURE.round, status: "Revealing" },
+    settlement: null,
+  };
+  const sealed = buildDashboardSummary(sealedData, "live", false);
+  assert.equal(sealed.round.status, "Revealing");
+  assert.equal(sealed.participation.total, 2);
+  assert.equal(sealed.participation.valid, 0, "validity is not public before clearing");
+
+  const settled = buildDashboardSummary(DASHBOARD_FIXTURE, "fixture", false);
+  assert.equal(settled.round.status, "Settled");
+});
+
+test("dashboard summary download refuses a stale round key or missing snapshot", () => {
+  const summary = buildDashboardSummary(DASHBOARD_FIXTURE, "live", false);
+  const key = dashboardSummaryKey(summary);
+  assert.ok(serializeDashboardSummaryForDownload(summary, key));
+  assert.equal(
+    serializeDashboardSummaryForDownload(summary, `${key}-old-round`),
+    null,
+  );
+  assert.equal(serializeDashboardSummaryForDownload(null, key), null);
 });

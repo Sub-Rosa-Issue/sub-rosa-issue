@@ -5,7 +5,7 @@ import type { DashboardData } from "../dashboard/types";
 import type { DashboardSnapshot } from "@sub-rosa/sdk";
 import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
 import { assertDashboardData } from "../dashboard/fixture-health-check";
-import { buildDashboardSnapshot } from "../dashboard/snapshot";
+import { buildDashboardSnapshot, type DashboardDataSource } from "../dashboard/snapshot";
 import {
   DASHBOARD_STALE_THRESHOLD_MS,
   FRESHNESS_AGE_TICK_MS,
@@ -29,6 +29,7 @@ export interface UseDashboardDataResult {
   data: DashboardData | null;
   snapshot: DashboardSnapshot | null;
   freshness: DashboardFreshness | null;
+  source: DashboardDataSource;
   loading: boolean;
   /**
    * Message from the most recent failure, held until a refresh succeeds. With
@@ -92,7 +93,7 @@ export function useDashboardData(
   const source = useFixture ? "fixture" : "live";
 
   const [state, setState] = useState<
-    Omit<UseDashboardDataResult, "snapshot" | "freshness" | "ageMs" | "refetch">
+    Omit<UseDashboardDataResult, "snapshot" | "freshness" | "source" | "ageMs" | "refetch">
   >(() => ({
     data: null,
     loading: true,
@@ -377,6 +378,7 @@ export function useDashboardData(
     ...state,
     snapshot,
     freshness,
+    source,
     ageMs: state.data && dataAgeMs(state.data.meta.fetchedAt, ageNowMs),
     refetch: fetchData,
   };

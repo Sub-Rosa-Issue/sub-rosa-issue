@@ -10,8 +10,35 @@
 // scheme, a Stellar secret seed (starting with S), a hex secret, or a
 // bearer/API-key pattern before the string is surfaced in the UI.
 
+import { projectBidderDirectory } from "./bidder-directory";
 import type { DashboardData } from "./types";
 import type { DashboardSnapshot, DashboardPhase } from "@sub-rosa/sdk";
+
+export const DASHBOARD_SUMMARY_VERSION = 1;
+
+export type DashboardDataSource = "fixture" | "live";
+
+export interface DashboardSummary {
+  version: typeof DASHBOARD_SUMMARY_VERSION;
+  source: DashboardDataSource;
+  network: string;
+  round: {
+    id: number;
+    status: DashboardData["round"]["status"];
+  };
+  phase: DashboardData["keeper"]["currentPhase"];
+  participation: {
+    total: number;
+    committed: number;
+    revealed: number;
+    valid: number;
+    settled: number;
+  };
+  freshness: {
+    fetchedAt: string;
+    stale: boolean;
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Phase classification
@@ -100,4 +127,52 @@ export function buildDashboardSnapshot(
     stale,
     keeperError: redactKeeperError(keeperError),
   };
+}
+
+/** Build the explicit, privacy-preserving dashboard summary projection. */
+export function buildDashboardSummary(
+  data: DashboardData,
+  source: DashboardDataSource,
+  stale: boolean,
+): DashboardSummary {
+  // Counts use the same phase rules as the bidder directory.
+  const bidders = projectBidderDirectory(data);
+  return {
+    version: DASHBOARD_SUMMARY_VERSION,
+    source,
+    network: data.meta.network,
+    round: {
+      id: data.meta.roundId,
+      status: data.round.status,
+    },
+    phase: data.keeper.currentPhase,
+    participation: {
+      total: bidders.length,
+      committed: bidders.filter((bidder) => bidder.committed).length,
+      revealed: bidders.filter((bidder) => bidder.revealed).length,
+      valid: bidders.filter((bidder) => bidder.valid === true).length,
+      settled: bidders.filter((bidder) => bidder.settled).length,
+    },
+    freshness: {
+      fetchedAt: data.meta.fetchedAt,
+      stale,
+    },
+  };
+}
+
+export function dashboardSummaryKey(summary: DashboardSummary): string {
+  return `${summary.source}:${summary.round.id}:${summary.freshness.fetchedAt}`;
+}
+
+export function serializeDashboardSummary(summary: DashboardSummary): string {
+  return JSON.stringify(summary, null, 2);
+}
+
+/** Refuse to serialize a summary unless it still matches the current key. */
+export function serializeDashboardSummaryForDownload(
+  summary: DashboardSummary | null,
+  expectedKey: string,
+): string | null {
+  if (!summary || dashboardSummaryKey(summary) !== expectedKey) return null;
+  return serializeDashboardSummary(summary);
 }
