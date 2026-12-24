@@ -36,6 +36,16 @@ export const oversizedText = loadFixture<Record<string, unknown>>("oversized-tex
 export const invalidScoreValues = loadFixture<Record<string, unknown>>(
   "invalid-score-values.json",
 );
+export const baselineRev1 = loadFixture<{ schema: string; model: string; description: string; records: BaselineRecord[] }>(
+  "baseline-rev-1.json",
+);
+
+export interface BaselineRecord {
+  itemRef: string;
+  inputsHash: string;
+  fairValue: number;
+  suggestedMaxBid: number;
+}
 
 export const allFixtures = [
   validRequest,
