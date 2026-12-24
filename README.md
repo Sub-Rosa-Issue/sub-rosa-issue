@@ -223,7 +223,7 @@ the remaining tab takes over after the lease expires and resumes polling. If
 browser storage is unavailable, each tab polls independently so the dashboard
 remains usable.
 
-Older rounds and older timestamps for the current round are ignored. For
+Each tab first fetches its own snapshot. Tabs only share updates for the same endpoint, network, contract and round. Older timestamps are ignored. For
 example, if one tab has round 12 from `12:00Z`, a message for round 11 or round
 12 from `11:59Z` cannot replace it.
 

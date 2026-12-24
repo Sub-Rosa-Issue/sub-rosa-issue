@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { DASHBOARD_FIXTURE } from "./fixture";
 import {
-  createDashboardRefreshLease, dashboardRefreshNetworkKey, isNewerDashboardData, mayClaimDashboardRefreshLease,
+  sameDashboardScope, createDashboardRefreshLease, dashboardRefreshNetworkKey, isNewerDashboardData, mayClaimDashboardRefreshLease,
   ownsDashboardRefreshLease, requiresIndependentDashboardPolling,
 } from "./refresh-lease";
 
@@ -27,7 +27,12 @@ test("older rounds, timestamps, and different networks cannot replace current da
   assert.equal(isNewerDashboardData({ ...current, meta: { ...current.meta, roundId: 7 } }, current), false);
   assert.equal(isNewerDashboardData({ ...current, meta: { ...current.meta, fetchedAt: "2026-06-15T11:59:00.000Z" } }, current), false);
   assert.equal(isNewerDashboardData({ ...current, meta: { ...current.meta, network: "other" } }, current), false);
-  assert.equal(isNewerDashboardData({ ...current, meta: { ...current.meta, roundId: 9 } }, current), true);
+  const nextRound = { ...current, meta: { ...current.meta, roundId: 9 } };
+  // A direct endpoint refresh can advance, but a peer cannot switch our round.
+  assert.equal(isNewerDashboardData(nextRound, current), true);
+  assert.equal(sameDashboardScope(nextRound, current), false);
+  assert.equal(sameDashboardScope({ ...current, meta: { ...current.meta, contractId: "other" } }, current), false);
+  assert.equal(sameDashboardScope(current, current), true);
 });
 
 test("tabs without browser messaging and storage keep polling independently", () => {

@@ -42,11 +42,18 @@ export function ownsDashboardRefreshLease(
   return lease?.owner === owner && lease.expiresAt > nowMs;
 }
 
+export function sameDashboardScope(a: DashboardData, b: DashboardData): boolean {
+  return a.meta.network === b.meta.network &&
+    a.meta.contractId === b.meta.contractId && a.meta.roundId === b.meta.roundId;
+}
+
 export function isNewerDashboardData(
   candidate: DashboardData,
   current: DashboardData | null,
 ): boolean {
+  if (!Number.isFinite(Date.parse(candidate.meta.fetchedAt))) return false;
   if (!current) return true;
+  if (candidate.meta.contractId !== current.meta.contractId) return false;
   if (candidate.meta.network !== current.meta.network) return false;
   if (candidate.meta.roundId !== current.meta.roundId) return candidate.meta.roundId > current.meta.roundId;
   const candidateTime = Date.parse(candidate.meta.fetchedAt);

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Sub Rosa contributors
-import { shortHash } from "../../lib/format";
+import { KeeperActionTimeline } from "./KeeperActionTimeline";
 import type { DashboardData, KeeperDryRunPhase } from "../../dashboard/types";
 import type { DashboardSnapshot } from "@sub-rosa/sdk";
 
@@ -77,46 +77,10 @@ export function KeeperStatusCard({
           </div>
         )}
 
-        {keeper.actionHistory.length > 0 && (
-          <div className="dashboard-action-history">
-            <h3>Action History</h3>
-            <ul className="dashboard-action-list">
-              {keeper.actionHistory.slice(0, 5).map((action, index) => (
-                <li
-                  key={`${action.timestamp}-${index}`}
-                  className={`dashboard-action-item ${action.success ? "success" : "error"}`}
-                >
-                  <span className="dashboard-action-indicator">
-                    {action.success ? "+" : "x"}
-                  </span>
-                  <div className="dashboard-action-content">
-                    <span className="dashboard-action-text">{action.action}</span>
-                    <span className="dashboard-action-meta">
-                      {new Intl.DateTimeFormat(undefined, {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        second: "2-digit",
-                      }).format(Date.parse(action.timestamp))}
-                      {action.txHash && (
-                        <>
-                          {" · "}
-                          <code className="dashboard-tx-hash">
-                            {shortHash(action.txHash, 6)}
-                          </code>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            {keeper.actionHistory.length > 5 && (
-              <p className="dashboard-action-more">
-                +{keeper.actionHistory.length - 5} more actions
-              </p>
-            )}
-          </div>
-        )}
+        <KeeperActionTimeline
+          history={keeper.actionHistory}
+          roundKey={`${data.meta.contractId}:${snapshot.roundId}`}
+        />
       </div>
     </section>
   );

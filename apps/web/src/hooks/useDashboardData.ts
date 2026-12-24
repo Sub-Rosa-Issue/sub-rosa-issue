@@ -7,13 +7,19 @@ import { DASHBOARD_FIXTURE } from "../dashboard/fixture";
 import { assertDashboardData } from "../dashboard/fixture-health-check";
 import { buildDashboardSnapshot } from "../dashboard/snapshot";
 import {
-  createDashboardRefreshLease, dashboardRefreshNetworkKey, isNewerDashboardData, mayClaimDashboardRefreshLease,
+  DASHBOARD_STALE_THRESHOLD_MS,
+  FRESHNESS_AGE_TICK_MS,
+  projectDashboardFreshness,
+  type DashboardFreshness,
+} from "../dashboard/freshness";
+import {
+  sameDashboardScope, createDashboardRefreshLease, dashboardRefreshNetworkKey, isNewerDashboardData, mayClaimDashboardRefreshLease,
   ownsDashboardRefreshLease, requiresIndependentDashboardPolling,
 } from "../dashboard/refresh-lease";
 import { useTime } from "../lib/time";
 import { useDrandCountdown } from "./useDrandCountdown";
 
-const STALE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
+const STALE_THRESHOLD_MS = DASHBOARD_STALE_THRESHOLD_MS;
 const LIVE_POLL_INTERVAL_MS = 30 * 1000; // 30 seconds
 const LEASE_MS = 15 * 1000;
 const LEASE_RETRY_MS = 2 * 1000;
@@ -22,6 +28,7 @@ const LEASE_VERIFY_MS = 40;
 export interface UseDashboardDataResult {
   data: DashboardData | null;
   snapshot: DashboardSnapshot | null;
+  freshness: DashboardFreshness | null;
   loading: boolean;
   error: string | null;
   stale: boolean;
@@ -52,21 +59,41 @@ export function isStale(fetchedAt: string | null | undefined, nowMs: number): bo
   return nowMs - fetchedTime > STALE_THRESHOLD_MS;
 }
 
-export function useDashboardData(): UseDashboardDataResult {
-  const { clock, scheduler } = useTime();
-  const endpoint = import.meta.env.VITE_DASHBOARD_ENDPOINT as string | undefined;
-  const useFixture = !endpoint?.trim();
+export interface UseDashboardDataOptions {
+  /** Explicit endpoint override. Defaults to VITE_DASHBOARD_ENDPOINT. */
+  endpoint?: string | null;
+}
 
-  const [state, setState] = useState<Omit<UseDashboardDataResult, "snapshot" | "refetch">>(() => ({
+export function useDashboardData(
+  options: UseDashboardDataOptions = {},
+): UseDashboardDataResult {
+  const { clock, scheduler } = useTime();
+  const configuredEndpoint = import.meta.env?.VITE_DASHBOARD_ENDPOINT as
+    | string
+    | undefined;
+  const endpoint =
+    options.endpoint === undefined
+      ? configuredEndpoint
+      : (options.endpoint ?? undefined);
+  const useFixture = !endpoint?.trim();
+  const source = useFixture ? "fixture" : "live";
+
+  const [state, setState] = useState<
+    Omit<UseDashboardDataResult, "snapshot" | "freshness" | "refetch">
+  >(() => ({
     data: null,
     loading: true,
     error: null,
     stale: false,
   }));
+  const [ageNowMs, setAgeNowMs] = useState(() => clock.nowMs());
   const latestData = useRef<DashboardData | null>(null);
-  latestData.current = state.data;
+  const latestRequest = useRef(0);
+  const meta = state.data?.meta;
+  const scopeKey = meta ? JSON.stringify([meta.network, meta.contractId, meta.roundId]) : null;
 
   const fetchData = useCallback(async () => {
+    const request = ++latestRequest.current;
     if (useFixture) {
       setState((s) => ({
         ...s,
@@ -87,6 +114,7 @@ export function useDashboardData(): UseDashboardDataResult {
       }
 
       const json: unknown = await response.json();
+      if (request !== latestRequest.current) return;
       assertDashboardData(json);
       if (!isNewerDashboardData(json, latestData.current)) {
         setState((s) => ({ ...s, loading: false, error: null }));
@@ -94,6 +122,9 @@ export function useDashboardData(): UseDashboardDataResult {
       }
       latestData.current = json;
 
+      // A new contract or round starts a new observation window.  Replacing
+      // the data re-keys the freshness projection below, so old section
+      // observations are cleared instead of carried into the new round.
       setState((s) => ({
         ...s,
         data: json,
@@ -102,6 +133,7 @@ export function useDashboardData(): UseDashboardDataResult {
         stale: isStale(json.meta.fetchedAt, clock.nowMs()),
       }));
     } catch (e) {
+      if (request !== latestRequest.current) return;
       const message = publicErrorMessage(e);
       setState((s) => ({
         ...s,
@@ -112,13 +144,21 @@ export function useDashboardData(): UseDashboardDataResult {
   }, [endpoint, useFixture, clock]);
 
   useEffect(() => {
-    let cancelled = false;
-    if (useFixture) {
-      void fetchData();
-      return () => { cancelled = true; };
-    }
+    // Establish the scope from a direct response, never from a peer.
+    latestData.current = null;
+    setState({ data: null, loading: true, error: null, stale: false });
+    void fetchData();
+    return () => { latestRequest.current += 1; };
+  }, [fetchData]);
 
-    const networkKey = dashboardRefreshNetworkKey(endpoint!.trim());
+  useEffect(() => {
+    if (useFixture) return;
+    if (!scopeKey) {
+      const retry = scheduler.setInterval(() => { void fetchData(); }, LIVE_POLL_INTERVAL_MS);
+      return () => scheduler.clear(retry);
+    }
+    let cancelled = false;
+    const networkKey = dashboardRefreshNetworkKey(JSON.stringify([endpoint!.trim(), scopeKey]));
     const leaseKey = `sub-rosa:dashboard-refresh:${networkKey}`;
     const messageKey = `${leaseKey}:message`;
     const owner = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
@@ -146,6 +186,7 @@ export function useDashboardData(): UseDashboardDataResult {
         if (!value || typeof value !== "object") return null;
         const lease = value as Record<string, unknown>;
         return typeof lease.owner === "string" && typeof lease.expiresAt === "number"
+          && Number.isFinite(lease.expiresAt) && lease.expiresAt <= clock.nowMs() + LEASE_MS
           && (lease.roundId === null || typeof lease.roundId === "number")
           ? { owner: lease.owner, expiresAt: lease.expiresAt, roundId: lease.roundId as number | null }
           : null;
@@ -155,7 +196,10 @@ export function useDashboardData(): UseDashboardDataResult {
     const broadcast = (value: unknown) => {
       channel?.postMessage(value);
       if (canUseStorage) {
-        try { localStorage.setItem(messageKey, JSON.stringify({ nonce: `${owner}:${Date.now()}`, value })); }
+        try {
+          localStorage.setItem(messageKey, JSON.stringify({ nonce: `${owner}:${Date.now()}`, value }));
+          localStorage.removeItem(messageKey);
+        }
         catch { /* BroadcastChannel remains available when storage writes fail. */ }
       }
     };
@@ -163,7 +207,7 @@ export function useDashboardData(): UseDashboardDataResult {
     const acceptData = (value: unknown) => {
       try { assertDashboardData(value); } catch { return; }
       const candidate = value;
-      if (candidate.meta.network !== latestData.current?.meta.network && latestData.current) return;
+      if (cancelled || !latestData.current || !sameDashboardScope(candidate, latestData.current)) return;
       if (!isNewerDashboardData(candidate, latestData.current)) return;
       latestData.current = candidate;
       setState((current) => ({ ...current, data: candidate, loading: false, error: null,
@@ -187,13 +231,15 @@ export function useDashboardData(): UseDashboardDataResult {
 
     const publishCurrent = () => {
       const current = latestData.current;
-      if (isLeader && current) broadcast({ type: "snapshot", data: current });
+      if (cancelled || !isLeader || !current) return;
+      if (JSON.stringify([current.meta.network, current.meta.contractId, current.meta.roundId]) !== scopeKey) return;
+      broadcast({ type: "snapshot", data: current });
     };
     const setLeader = (next: boolean) => {
       if (isLeader === next) return;
       isLeader = next;
       if (next) {
-        void fetchData().then(publishCurrent);
+        publishCurrent();
         pollHandle = scheduler.setInterval(() => { void fetchData().then(publishCurrent); }, LIVE_POLL_INTERVAL_MS);
       } else if (pollHandle !== undefined) {
         scheduler.clear(pollHandle);
@@ -202,6 +248,10 @@ export function useDashboardData(): UseDashboardDataResult {
     };
     const renew = () => {
       if (!canUseStorage || !isLeader) return;
+      if (!mayClaimDashboardRefreshLease(readLease(), owner, clock.nowMs())) {
+        setLeader(false);
+        return;
+      }
       try {
         localStorage.setItem(leaseKey, JSON.stringify(createDashboardRefreshLease(
           owner, clock.nowMs(), latestData.current?.meta.roundId ?? null,
@@ -212,6 +262,7 @@ export function useDashboardData(): UseDashboardDataResult {
     function elect() {
       if (cancelled || !canUseStorage) return;
       const lease = readLease();
+      if (isLeader && ownsDashboardRefreshLease(lease, owner, clock.nowMs())) return;
       if (!mayClaimDashboardRefreshLease(lease, owner, clock.nowMs())) {
         setLeader(false);
         return;
@@ -246,7 +297,7 @@ export function useDashboardData(): UseDashboardDataResult {
         try { localStorage.removeItem(leaseKey); } catch { /* Lease expires if storage becomes unavailable. */ }
       }
     };
-  }, [fetchData, useFixture, scheduler]);
+  }, [fetchData, useFixture, scheduler, endpoint, scopeKey, clock]);
 
   // Update stale status periodically
   useEffect(() => {
@@ -263,6 +314,35 @@ export function useDashboardData(): UseDashboardDataResult {
     const handle = scheduler.setInterval(checkStale, 60_000);
     return () => scheduler.clear(handle);
   }, [state.data, clock, scheduler]);
+
+  // Local age ticker: advances the freshness projection without any network
+  // request.  Keyed on the contract + round identity so switching rounds or
+  // contracts clears the old observations and starts a fresh timer.
+  const dataIdentity = state.data
+    ? `${state.data.meta.contractId}:${state.data.meta.roundId}`
+    : null;
+
+  useEffect(() => {
+    if (!state.data) {
+      setAgeNowMs(clock.nowMs());
+      return;
+    }
+
+    setAgeNowMs(clock.nowMs());
+    const handle = scheduler.setInterval(
+      () => setAgeNowMs(clock.nowMs()),
+      FRESHNESS_AGE_TICK_MS,
+    );
+    return () => scheduler.clear(handle);
+  }, [dataIdentity, state.data, clock, scheduler]);
+
+  const freshness = useMemo<DashboardFreshness | null>(() => {
+    if (!state.data) return null;
+    return projectDashboardFreshness(state.data, {
+      nowMs: ageNowMs,
+      source,
+    });
+  }, [state.data, ageNowMs, source]);
 
   // Build the shared snapshot from the drand countdown for the current round's
   // reveal round.  useDrandCountdown returns a stable object that updates when
@@ -283,6 +363,7 @@ export function useDashboardData(): UseDashboardDataResult {
   return {
     ...state,
     snapshot,
+    freshness,
     refetch: fetchData,
   };
 }
