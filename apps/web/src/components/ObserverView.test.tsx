@@ -133,13 +133,6 @@ test("live bid state without a revealed value stays sealed even post-R", () => {
             status: { tag: "Revealing", values: undefined },
             winner: undefined,
             winning_bid: 0n,
-            asset_config: {
-              asset_type: "native",
-              contract_id: "",
-              code: "XLM",
-              decimals: 7,
-              issuer: "",
-            },
           },
           bidders: DEMO_TRACE.bidders.map((b) => b.address),
           bidStates: Object.fromEntries(
@@ -155,10 +148,6 @@ test("live bid state without a revealed value stays sealed even post-R", () => {
               },
             ]),
           ),
-          phase: "Reveal",
-          revealCursor: { revealed: 0, total: DEMO_TRACE.bidders.length },
-          escrow: { committed: 0n, revealed: 0n },
-          sequence: 1,
           polledAt: fake.clock.nowMs(),
         }}
       />

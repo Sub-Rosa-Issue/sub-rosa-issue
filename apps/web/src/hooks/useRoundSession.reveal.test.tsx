@@ -21,7 +21,7 @@ async function step(name: string) {
 }
 const wrapped = (value: unknown) => ({ result: { unwrap: () => value } });
 const contract = {
-  options: { contractId: "CA7KSDEYJEPGZEB2ZROTLUWKQQ6GIRIQNGG6Z745MZ34QHP4UJPWODEX", networkPassphrase: "test" },
+  options: { contractId: "contract", networkPassphrase: "test" },
   get_round: async () => wrapped({ status: { tag: revealing ? "Revealing" : "Open" }, commit_deadline: BigInt(clock.nowSeconds() + 100), reveal_round: 1n, auditor_pubkey: new Uint8Array(96) }),
   get_bidders: async () => wrapped(["bidder-a", "bidder-b"]),
   get_bid_state: async () => wrapped({ revealed_value: null }),
@@ -29,11 +29,11 @@ const contract = {
   reveal: async () => { await step("build"); return { signAndSend: async () => step("sign") }; },
 };
 mock.module(new URL("../lib/chain.ts", import.meta.url).href, { namedExports: {
-  CONTRACT_ID: "CA7KSDEYJEPGZEB2ZROTLUWKQQ6GIRIQNGG6Z745MZ34QHP4UJPWODEX", NETWORK: "test",
-  PUBLIC_ENV: { VITE_CONTRACT_ID: "CA7KSDEYJEPGZEB2ZROTLUWKQQ6GIRIQNGG6Z745MZ34QHP4UJPWODEX", VITE_NETWORK_PASSPHRASE: "test" }, LIVE_COMMIT_CLOSE_BEFORE_REVEAL_SECONDS: 10,
+  CONTRACT_ID: "contract", NETWORK: "test",
+  PUBLIC_ENV: { VITE_CONTRACT_ID: "contract", VITE_NETWORK_PASSPHRASE: "test" }, LIVE_COMMIT_CLOSE_BEFORE_REVEAL_SECONDS: 10,
   LIVE_COMMIT_WINDOW_SECONDS: 27, LIVE_REVEAL_IN_SECONDS: 37, LIVE_REVEAL_WINDOW_AFTER_REVEAL_SECONDS: 240,
   useWalletContract: () => contract, displayError: (e: Error) => e.message,
-  formatDemoAmount: String, freighterError: () => null, resolveFreighterAddress: async () => "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  formatDemoAmount: String, freighterError: () => null, resolveFreighterAddress: async () => "wallet",
   detectChainNetworkPassphrase: async () => "test", sdkClientNetworkPassphrase: () => "test",
   sha256Bytes: async () => new Uint8Array(32), toDemoEscrowAmount: BigInt,
 } });

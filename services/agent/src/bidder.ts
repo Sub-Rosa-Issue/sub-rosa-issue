@@ -160,7 +160,7 @@ export async function runBidderAgent(config: BidderAgentConfig, dependencies: Bi
   const quotedPrice = BigInt(config.mandate.appraisalPriceStroops);
   assertAppraisalSpendAllowed(config.mandate, quotedPrice, 0n);
 
-  const requestBody = JSON.stringify(req);
+const requestBody = JSON.stringify(req);
   // Fail closed before any payment: empty/oversized/credential-like bodies
   // throw a typed refusal the keeper trace can show — no transfer happens.
   assertAppraisalRequestBodyAllowed(requestBody);
@@ -168,7 +168,7 @@ export async function runBidderAgent(config: BidderAgentConfig, dependencies: Bi
   const expectedAsset = config.appraisalAsset ?? config.mandate.appraisalAsset;
   const expectedDestination = config.appraisalPayTo ?? config.mandate.appraisalPayTo;
 
-  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)…`);
+  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)`);
   const paidFetch = dependencies.createPaidFetch({
     secret: config.sessionSecret,
     network: config.x402Network ?? "stellar:testnet",
@@ -180,23 +180,11 @@ export async function runBidderAgent(config: BidderAgentConfig, dependencies: Bi
       nowSeconds: clock.nowSeconds(),
     },
   });
-  const paid = await paidFetch<{ appraisal: Appraisal; quote?: MandateAppraisalQuote }>(
-    config.appraisalUrl,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: requestBody,
-    },
-    {
-      expectedQuote: {
-        ...(expectedAsset !== undefined ? { asset: expectedAsset } : {}),
-        ...(expectedDestination !== undefined ? { destination: expectedDestination } : {}),
-        amount: quotedPrice,
-        expiresAt: config.mandate.expiresAt,
-      },
-      nowSeconds: () => clock.nowSeconds(),
-    },
-  );
+  const paid = await paidFetch<{ appraisal: Appraisal; quote?: MandateAppraisalQuote }>(config.appraisalUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: requestBody,
+  });
   if (paid.status !== 200 || !paid.body.appraisal) {
     throw new Error("appraisal failed", { cause: normalizeError(paid.body, { status: paid.status }) });
   }
@@ -218,7 +206,7 @@ export async function runBidderAgent(config: BidderAgentConfig, dependencies: Bi
 
   const { bidValue, escrow } = bidFromAppraisal(appraisal.suggestedMaxBid, config.mandate);
   assertBidWithinMandate(config.mandate, bidValue, escrow);
-  log(`appraisal → bid ${stroopsToUsdc(bidValue)} USDC (escrow ${stroopsToUsdc(escrow)})`);
+  log("appraisal -> bid " + stroopsToUsdc(bidValue) + " USDC (escrow " + stroopsToUsdc(escrow) + ")");
 
   assertCommitEligible(await reader.getRound(roundId), roundId, clock);
   const drand = config.drand ?? quicknet();

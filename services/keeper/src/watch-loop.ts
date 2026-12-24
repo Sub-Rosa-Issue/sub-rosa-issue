@@ -23,8 +23,7 @@ import {
 } from "./keeper.js";
 import type { SettlementGuard } from "./settlement-guard.js";
 import type { KeeperLogger } from "./keeper.js";
-import { DEFAULT_LEASE_MS, generateLeaseOwner, KeeperStore } from "./store.js";
-import { KeeperQueue } from "./queue.js";
+import { KeeperStore } from "./store.js";
 import type {
   ResumableCheckpoint,
   TransactionHashVerifier,
@@ -46,49 +45,8 @@ export interface RunWatchLoopParams {
   verifyTransaction?: TransactionHashVerifier;
   /** Injectable wall clock and scheduler. Default: systemTime. */
   time?: PartialTimeContext;
-  /** Lease owner recorded for rounds this loop claims. Default: generated. */
-  owner?: string;
-  /** Lease duration in ms. Default: {@link DEFAULT_LEASE_MS}. */
-  leaseMs?: number;
   queue?: KeeperQueue;
   shutdownTimeoutMs?: number;
-}
-
-/**
- * Transport failures leave the round exactly as it was, so the lease stays
- * with its owner until it expires. A contract that answered and rejected the
- * step is definitive: the attempt cannot succeed, so the round goes back to
- * the queue for whoever picks it up next.
- */
-const TRANSIENT_ERROR_MARKERS = [
-  "timeout",
-  "timed out",
-  "ETIMEDOUT",
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EPIPE",
-  "fetch failed",
-  "socket hang up",
-  "aborted",
-];
-
-const CONTRACT_ERROR_MARKERS = [
-  "HostError",
-  "Error(Contract",
-  "Error(WasmVm",
-  "ended with status",
-];
-
-export function isDefinitiveContractFailure(error: unknown): boolean {
-  const normalized = normalizeError(error);
-  if (normalized.retryable) return false;
-  const message = normalized.message;
-  if (TRANSIENT_ERROR_MARKERS.some((marker) => message.toLowerCase().includes(marker.toLowerCase()))) {
-    return false;
-  }
-  return CONTRACT_ERROR_MARKERS.some((marker) => message.includes(marker));
 }
 
 const bigintReplacer = (_k: string, v: unknown): unknown =>
@@ -113,60 +71,6 @@ async function resolveRoundIds(reader: SubRosaClient): Promise<bigint[]> {
     from: BigInt(process.env.WATCH_FROM ?? "1"),
     maxProbe: Number(process.env.WATCH_MAX_ROUNDS ?? "64"),
   });
-}
-
-/**
- * Bounds in-flight round execution during shutdown by the given scheduler and timeout.
- */
-async function waitForInFlight<T>(
-  promise: Promise<T>,
-  opts: {
-    isStopping: () => boolean;
-    scheduler: Scheduler;
-    timeoutMs: number;
-    roundId: bigint;
-  },
-): Promise<T> {
-  const { isStopping, scheduler, timeoutMs, roundId } = opts;
-  let done = false;
-
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    const triggerTimeout = () => {
-      scheduler.setTimeout(() => {
-        if (!done) {
-          reject(new Error(`Shutdown timeout (${timeoutMs}ms) waiting for round ${roundId}`));
-        }
-      }, timeoutMs);
-    };
-
-    if (isStopping()) {
-      triggerTimeout();
-      return;
-    }
-
-    const checkInterval = 25;
-    let pollHandle: ReturnType<typeof scheduler.setTimeout> | undefined;
-
-    const check = () => {
-      if (done) return;
-      if (isStopping()) {
-        triggerTimeout();
-        return;
-      }
-      pollHandle = scheduler.setTimeout(check, checkInterval);
-      void pollHandle;
-    };
-
-    pollHandle = scheduler.setTimeout(check, checkInterval);
-    void pollHandle;
-  });
-
-  return Promise.race([
-    promise.finally(() => {
-      done = true;
-    }),
-    timeoutPromise,
-  ]);
 }
 
 export interface ResumeCheckpointParams {
@@ -220,20 +124,6 @@ export async function resumeCheckpoint(
   }
 }
 
-export function validateStoredCheckpoint(
-  rounds: { contractId?: string; network?: string; roundId?: string }[],
-  config: { contractId: string; network: string }
-): void {
-  for (const r of rounds) {
-    if (r.contractId && r.contractId !== config.contractId) {
-      throw new Error(`checkpoint contract mismatch: stored contract ${r.contractId} does not match config contract ${config.contractId}`);
-    }
-    if (r.network && r.network !== config.network) {
-      throw new Error(`checkpoint network mismatch: stored network ${r.network} does not match config network ${config.network}`);
-    }
-  }
-}
-
 export async function runWatchLoop(params: RunWatchLoopParams): Promise<void> {
   const {
     sdk,
@@ -258,21 +148,9 @@ export async function runWatchLoop(params: RunWatchLoopParams): Promise<void> {
 
   const resolvedTime = resolveTimeContext(systemTime, time);
   const { clock, scheduler } = resolvedTime;
-  const deps: KeeperDeps = {
-    sdk,
-    drand,
-    log,
-    time: resolvedTime,
-    checkpoint,
-    settlementGuard,
-  };
-  const queue = params.queue ?? new KeeperQueue(store, { contractId, network });
-  const shutdownTimeoutMs = params.shutdownTimeoutMs ?? 30000;
-  const owner = explicitOwner?.trim() || generateLeaseOwner();
+  const deps: KeeperDeps = { sdk, drand, log, time: resolvedTime, checkpoint };
 
   await resumeCheckpoint({ checkpoint, sdk, log, verifyTransaction });
-
-  const shouldStop = () => isStopping() || queue.isStopping();
 
   while (!shouldStop()) {
     const started = clock.nowMs();
@@ -300,23 +178,6 @@ export async function runWatchLoop(params: RunWatchLoopParams): Promise<void> {
       if (!storedRound) break;
 
       const roundId = BigInt(storedRound.roundId);
-      // One watcher per round: whoever holds the lease reveals and settles,
-      // everybody else skips the tick instead of submitting alongside it.
-      const claim = store.claimRound(roundId, {
-        owner,
-        contractId,
-        network,
-        ...(leaseMs !== undefined ? { leaseMs } : {}),
-      });
-      if (!claim.claimed) {
-        log(
-          `[round ${roundId}] lease held by ${claim.lease.owner} until ` +
-            `${clock.toISOString(claim.lease.expiresAtMs)} — skipping tick`,
-        );
-        queue.release(roundId);
-        continue;
-      }
-
       try {
         const canSettleCheck = settlementGuard.canSettle(roundId);
         if (!canSettleCheck.allowed) {

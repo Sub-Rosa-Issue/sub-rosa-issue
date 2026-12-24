@@ -39,9 +39,6 @@ export const BID_NONCE = new Uint8Array(NONCE_BYTES).fill(0x2a);
 export const BID_ROUND = 1_234_567;
 
 /** Seal a bid offline. Each call re-encrypts, so ciphertexts differ per call. */
-const FIXTURE_CONTRACT_ID = "CAPTODBCDEVIK23ALBJBS2TXRTIK47ZA5MBTHYF4XLHG2BK7JPYUCU2Y";
-const FIXTURE_BIDDER_ID = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-
 export function sealFixture(overrides?: {
   value?: bigint;
   nonce?: Uint8Array;
@@ -49,14 +46,10 @@ export function sealFixture(overrides?: {
   identity?: Uint8Array;
   auditorPublicKey?: Uint8Array;
 }): Promise<SealedBid> {
-  const round = overrides?.round ?? BID_ROUND;
   return sealBid({
-    contractId: FIXTURE_CONTRACT_ID,
-    bidderId: FIXTURE_BIDDER_ID,
     value: overrides?.value ?? BID_VALUE,
     nonce: overrides?.nonce ?? BID_NONCE,
-    round,
-    revealRound: round,
+    round: overrides?.round ?? BID_ROUND,
     client: offlineClient,
     ...(overrides?.identity ? { identity: overrides.identity } : {}),
     ...(overrides?.auditorPublicKey

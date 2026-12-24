@@ -367,25 +367,13 @@ describe("KeeperStatusClient readiness", () => {
     assert.equal(verdict.ready === false && verdict.reason, "round_mismatch");
   });
 
-  it("rejects keeper URL userinfo without echoing credentials", async () => {
-    const time = createFakeTime(1_700_000_000_000);
-    assert.throws(
-      () =>
-        new KeeperStatusClient({
-          baseURL: "http://operator:hunter2@keeper.test",
-          timeoutMs: 5_000,
-          scheduler: time.scheduler,
-          contractId: "C123",
-          roundId: 7n,
-          fetchImpl: fakeKeeper([LIVE]),
-        }),
-      (error: unknown) => {
-        assert.ok(error instanceof Error);
-        assert.match(error.message, /must not contain credentials/);
-        assert.ok(!error.message.includes("hunter2"));
-        assert.ok(!error.message.includes("operator:"));
-        return true;
-      },
-    );
+  it("errors never include keeper URL userinfo", async () => {
+    const { c } = client([LIVE], {
+      baseURL: "http://operator:hunter2@keeper.test",
+      fetchImpl: async (url) => { throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${String(url)}`); },
+    });
+    const verdict = await c.readiness();
+    assert.equal(verdict.ready === false && verdict.reason, "unavailable");
+    assert.ok(verdict.ready === false && !verdict.error.includes("hunter2") && !verdict.error.includes("operator:"));
   });
 });

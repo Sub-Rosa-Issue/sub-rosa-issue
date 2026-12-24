@@ -383,12 +383,12 @@ describe("SubRosaClient escrow conservation preflight", () => {
   ): void {
     Object.defineProperty(client.contract, "get_bidders_page", {
       configurable: true,
-      value: async (args: { cursor?: Uint8Array; limit: number }) =>
+      value: async (args: { cursor: number; limit: number }) =>
         mockAssembledTransaction<unknown>("settle", {
           parsed: new Ok({
-            data: bidders.slice(0, args.limit),
-            has_more: false,
-            next_cursor: undefined,
+            data: bidders.slice(args.cursor, args.cursor + args.limit),
+            next_cursor:
+              args.cursor + args.limit >= bidders.length ? 0 : args.cursor + args.limit,
             total: bidders.length,
           }),
         }),

@@ -28,16 +28,6 @@ const VALID_402_BODY = {
 
 const VALID_402_BODY_HASH = createHash("sha256").update(JSON.stringify(VALID_402_BODY)).digest("hex");
 
-const EXPECTED_PAID_FETCH_OPTIONS = {
-  expectedQuote: {
-    asset: VALID_402_BODY.accepts[0].asset,
-    amount: 1_000_000n,
-    destination: VALID_402_BODY.accepts[0].payTo,
-    expiresAt: 4_000_000_000,
-  },
-  nowSeconds: () => 1_700_000_000,
-};
-
 function buildResponse(status: number, body: string | undefined, headers?: Record<string, string>) {
   const headersMap = new Headers(headers ?? {});
   return new Response(body ?? "", {
@@ -89,7 +79,7 @@ describe("createPaidFetch response parsing", () => {
     };
 
     try {
-      const response = await paidFetch("https://example.com/appraise", {}, EXPECTED_PAID_FETCH_OPTIONS);
+      const response = await paidFetch("https://example.com/appraise");
       assert.equal(response.status, 200);
       assert.equal(calls, 2);
     } finally {
@@ -132,7 +122,7 @@ describe("createPaidFetch response parsing", () => {
 
     try {
       await assert.rejects(
-        () => paidFetch("https://example.com/appraise", {}, EXPECTED_PAID_FETCH_OPTIONS),
+        () => paidFetch("https://example.com/appraise"),
         (err: unknown) => {
           assert.ok(err instanceof X402PaymentError);
           assert.doesNotMatch(err.message, /9\.99|stub-payload|raw/i);
@@ -178,7 +168,7 @@ describe("createPaidFetch response parsing", () => {
 
     try {
       await assert.rejects(
-        () => paidFetch("https://example.com/appraise", {}, EXPECTED_PAID_FETCH_OPTIONS),
+        () => paidFetch("https://example.com/appraise"),
         (err: unknown) => {
           assert.ok(err instanceof X402PaymentError);
           assert.doesNotMatch(err.message, /stub-payload|raw/i);
@@ -205,7 +195,7 @@ describe("createPaidFetch response parsing", () => {
 
     try {
       await assert.rejects(
-        () => paidFetch("https://example.com/appraise", {}, EXPECTED_PAID_FETCH_OPTIONS),
+        () => paidFetch("https://example.com/appraise"),
         (err: unknown) => {
           assert.ok(err instanceof AppraisalResponseParseError);
           assert.equal(err.status, 200);
@@ -262,7 +252,7 @@ describe("createPaidFetch response parsing", () => {
 
     try {
       await assert.rejects(
-        () => paidFetch("https://example.com/appraise", {}, EXPECTED_PAID_FETCH_OPTIONS),
+        () => paidFetch("https://example.com/appraise"),
         (err: unknown) => {
           assert.ok(err instanceof AppraisalResponseParseError);
           assert.equal(err.status, 200);
@@ -292,7 +282,7 @@ describe("createPaidFetch response parsing", () => {
 
     try {
       await assert.rejects(
-        () => paidFetch("https://example.com/appraise", {}, EXPECTED_PAID_FETCH_OPTIONS),
+        () => paidFetch("https://example.com/appraise"),
         (err: unknown) => {
           assert.ok(err instanceof X402PaymentError);
           assert.match(err.message, /payment|402/i);

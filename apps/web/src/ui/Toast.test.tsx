@@ -13,7 +13,7 @@ class FakeElement {
   constructor(public id = "", public parent: FakeElement | null = null) {}
   focus() {
     this.focused += 1;
-    (globalThis.document as unknown as FakeDocument).activeElement = this;
+    (globalThis.document as FakeDocument).activeElement = this;
   }
   contains(node: unknown): boolean {
     if (node === this) return true;
@@ -35,7 +35,7 @@ class FakeDocument {
   }
 }
 
-const originalDocument = globalThis.document as unknown as FakeDocument;
+const originalDocument = globalThis.document;
 const originalHTMLElement = globalThis.HTMLElement;
 const originalNode = globalThis.Node;
 

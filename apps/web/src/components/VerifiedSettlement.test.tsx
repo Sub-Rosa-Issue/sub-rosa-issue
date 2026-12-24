@@ -2,12 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  expectedRoundEventSequence,
-  networkFingerprint,
-  ROUND_EVENT_PHASE_BY_NAME,
-  type RoundReceipt,
-} from "@sub-rosa/sdk";
+import { networkFingerprint, type RoundReceipt } from "@sub-rosa/sdk";
 import { OutcomePanel } from "./OutcomePanel";
 import { SettlementRail } from "./SettlementRail";
 import { PENDING_SETTLEMENT, verifySettlement, type VerifiedSettlement } from "../lib/verified-settlement";
@@ -26,14 +21,6 @@ function bid(value: string | null, settled: boolean, escrow = "1000000000") {
   };
 }
 
-const events = expectedRoundEventSequence(7n).map((event, index) => ({
-  name: event.name,
-  topics: ["symbol_short", "u64"] as const,
-  roundId: "7",
-  ledger: 100 + index,
-  phase: ROUND_EVENT_PHASE_BY_NAME[event.name],
-}));
-
 function receipt(overrides: Partial<RoundReceipt> = {}): RoundReceipt {
   return {
     version: 1, network: NETWORK, networkFingerprint: networkFingerprint(NETWORK),
@@ -43,7 +30,6 @@ function receipt(overrides: Partial<RoundReceipt> = {}): RoundReceipt {
     bidders: [W, L],
     bids: { [W]: bid("750000000", true), [L]: bid("500000000", true, "900000000") },
     winner: W, winningValue: "750000000", status: "Settled",
-    events,
     ...overrides,
   };
 }

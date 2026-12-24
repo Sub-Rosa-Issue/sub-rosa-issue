@@ -23,27 +23,6 @@ import { systemClock } from "@sub-rosa/time";
 import { DEMO_ACTIONS, type DemoAction, type DemoActionGate } from "./config";
 
 export type { AttackStep, CapDemoResult };
-export type { DemoAction, DemoActionGate };
-
-export class DemoActionBlockedError extends Error {
-  readonly name = "DemoActionBlockedError";
-  readonly action: DemoAction;
-
-  constructor(action: DemoAction) {
-    super(`Demo ${action} is disabled: public config does not match the SDK client.`);
-    this.action = action;
-  }
-}
-
-/** Which demo actions may submit; all-or-nothing on the config gate. */
-export function demoActionAvailability(gate: DemoActionGate): Record<DemoAction, boolean> {
-  return Object.fromEntries(DEMO_ACTIONS.map((action) => [action, gate.enabled])) as Record<DemoAction, boolean>;
-}
-
-/** Call before any demo commit, reveal or settle submission. */
-export function assertDemoActionAllowed(action: DemoAction, gate: DemoActionGate): void {
-  if (!gate.enabled) throw new DemoActionBlockedError(action);
-}
 
 // Demo actions must never submit a commit/reveal/settle into the wrong
 // network. Re-export the guard so demo flows share one implementation.
@@ -203,12 +182,9 @@ export async function runSealAttackDemo(): Promise<{
 
   // ── Seal ON: real tlock to round R ─────────────────────────────────────
   const sealed = await sealBid({
-    contractId: "CAPTODBCDEVIK23ALBJBS2TXRTIK47ZA5MBTHYF4XLHG2BK7JPYUCU2Y",
-    bidderId: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     value,
     nonce,
     round: revealRound,
-    revealRound,
     client,
   });
   sealOn.push({

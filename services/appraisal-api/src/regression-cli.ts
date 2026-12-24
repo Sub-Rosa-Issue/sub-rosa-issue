@@ -104,6 +104,9 @@ function asRequestArray(value: unknown): unknown[] {
 }
 
 function asBaselineArray(value: unknown): BaselineAppraisalOutput[] {
+  if (value && typeof value === "object" && "records" in value) {
+    value = value.records;
+  }
   if (!Array.isArray(value)) {
     throw new Error("baseline file must contain a JSON array of recorded outputs");
   }

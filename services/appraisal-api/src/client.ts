@@ -115,13 +115,15 @@ export class AppraisalQuoteRefusalError extends X402PaymentError {
 }
 
 /** Typed error raised when a 402 challenge does not match the client's own request. */
-export class QuoteMismatchError extends X402PaymentError {
-  override readonly name = "QuoteMismatchError";
+export class QuoteMismatchError extends Error {
+  readonly name = "QuoteMismatchError";
   readonly reason: QuoteMismatchReason;
+  readonly status?: number;
 
   constructor(reason: QuoteMismatchReason, status?: number) {
-    super(quoteMismatchMessage(reason), status);
+    super(quoteMismatchMessage(reason));
     this.reason = reason;
+    this.status = status;
   }
 }
 
@@ -149,9 +151,9 @@ function quoteMismatchMessage(reason: QuoteMismatchReason): string {
 
 /** The quote the client expects to pay for a given request. */
 export interface ExpectedQuote {
-  asset?: string;
+  asset: string;
   amount: bigint;
-  destination?: string;
+  destination: string;
   /** Unix seconds; the challenge must not be expired at payment time. */
   expiresAt: number;
 }
@@ -243,14 +245,8 @@ function quoteDestination(entry: Record<string, unknown>): string | undefined {
 
 function quoteAmount(entry: Record<string, unknown>): bigint | undefined {
   for (const key of ["amount", "maxAmountRequired", "max_amount_required", "price", "value"] as const) {
-    const raw = entry[key];
-    try {
-      if (typeof raw === "string") return paymentRequiredAmountToStroops(raw);
-      const normalized = normalizeQuoteAmount(raw);
-      if (normalized !== undefined) return normalized;
-    } catch {
-      // Try the next candidate field.
-    }
+    const normalized = normalizeQuoteAmount(entry[key]);
+    if (normalized !== undefined) return normalized;
   }
   return undefined;
 }
@@ -282,20 +278,13 @@ export function assertChallengeMatchesQuote(
     throw new QuoteMismatchError("expired");
   }
 
-  const explicitExpiry = quoteExpiry(entry);
-  const maxTimeoutSeconds =
-    typeof entry.maxTimeoutSeconds === "number" ? entry.maxTimeoutSeconds : undefined;
-  const challengeExpiry =
-    explicitExpiry ??
-    (maxTimeoutSeconds !== undefined && Number.isFinite(maxTimeoutSeconds)
-      ? now + Math.floor(maxTimeoutSeconds)
-      : undefined);
+  const challengeExpiry = quoteExpiry(entry);
   if (challengeExpiry === undefined || challengeExpiry <= now) {
     throw new QuoteMismatchError("expired");
   }
 
   const challengeAsset = quoteAsset(entry);
-  if (challengeAsset === undefined || (expected.asset !== undefined && challengeAsset !== expected.asset)) {
+  if (challengeAsset === undefined || challengeAsset !== expected.asset) {
     throw new QuoteMismatchError("asset-mismatch");
   }
 
@@ -305,10 +294,7 @@ export function assertChallengeMatchesQuote(
   }
 
   const challengeDestination = quoteDestination(entry);
-  if (
-    challengeDestination === undefined ||
-    (expected.destination !== undefined && challengeDestination !== expected.destination)
-  ) {
+  if (challengeDestination === undefined || challengeDestination !== expected.destination) {
     throw new QuoteMismatchError("destination-mismatch");
   }
 }

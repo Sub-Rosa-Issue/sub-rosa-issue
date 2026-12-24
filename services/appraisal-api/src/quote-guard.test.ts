@@ -258,23 +258,11 @@ describe("paid fetch never produces a payment transaction on drift (mocked fetch
     try {
       await assert.rejects(
         () =>
-          paidFetch(
-            "https://example.com/appraise",
-            {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(validRequest.value),
-            },
-            {
-              expectedQuote: {
-                asset: ASSET,
-                amount: 2_500_000n,
-                destination: PAY_TO,
-                expiresAt: NOW + 60,
-              },
-              nowSeconds: () => NOW,
-            },
-          ),
+          paidFetch("https://example.com/appraise", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(validRequest.value),
+          }),
         (e: unknown) => e instanceof AppraisalQuoteRefusalError && e.code === "QUOTE_EXCEEDS_CAP",
       );
       assert.equal(m.calls(), 1);

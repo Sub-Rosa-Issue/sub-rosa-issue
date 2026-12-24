@@ -5,28 +5,24 @@ import { createLogger, writeData } from '@sub-rosa/logging';
 const diagnostics = createLogger("services.receipt-cli.src.index");
 // receipt-cli — export a round receipt from RPC or verify a local file.
 
-import { readFileSync, writeFileSync, renameSync, statSync, existsSync, constants, openSync, closeSync, unlinkSync, writeSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { SubRosaClient, parseReceipt, serializeReceipt, verifyReceipt, redactReceipt } from "@sub-rosa/sdk";
 import { MAX_RECEIPT_INPUT_BYTES, ReceiptInputTooLargeError, readCappedReceiptInput } from "./input-limit.js";
 import { buildJsonOutput } from "./json-output.js";
 
-const MAX_OUTPUT_FILE_SIZE = 10 * 1024 * 1024; // 10 MiB
-
 function usage(): never {
   diagnostics.error("usage-receipt-cli-export-roundid-fetch-receipt-from-rpc", `
 Usage:
-  receipt-cli export <roundId> [--force]     Fetch receipt from RPC (uses env config)
+  receipt-cli export <roundId>             Fetch receipt from RPC (uses env config)
   receipt-cli verify <receipt.json|-> [--json] [--verify-artifact-checksum <artifact-file>]
-  receipt-cli redact <receipt.json|-> [out] [--force]  Redact sensitive fields for public demo
+  receipt-cli redact <receipt.json|-> [out]  Redact sensitive fields for public demo
 
 Options for "verify":
   --json                                  Print machine-readable verification output
   --verify-artifact-checksum <artifact-file>
-                                           Verify the checksum of the required artifact file
+                                          Verify the checksum of the required artifact file
 
-Options for "export" and "redact":
-  --force                                 Overwrite existing non-empty output file
 Limits:
   Receipt input from files or stdin (-) is capped at ${MAX_RECEIPT_INPUT_BYTES} bytes (1 MiB).
 
@@ -38,36 +34,7 @@ Environment for "export":
   process.exit(1);
 }
 
-function writeFileAtomic(filePath: string, data: string, force: boolean): void {
-  // Check if file exists and is non-empty
-  if (existsSync(filePath)) {
-    const stats = statSync(filePath);
-    if (stats.size > 0 && !force) {
-      throw new Error(`Output file "${filePath}" exists and is not empty. Use --force to overwrite.`);
-    }
-    if (stats.size > MAX_OUTPUT_FILE_SIZE) {
-      throw new Error(`Output file "${filePath}" exceeds maximum allowed size of ${MAX_OUTPUT_FILE_SIZE} bytes.`);
-    }
-  }
-
-  // Write to temporary file first
-  const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  try {
-    // Write with owner-only permissions (0o600)
-    const fd = openSync(tempPath, 'w', 0o600);
-    writeSync(fd, data, 0, 'utf-8');
-    closeSync(fd);
-
-    // Atomic rename
-    renameSync(tempPath, filePath);
-  } catch (e) {
-    // Clean up temp file on error
-    try { unlinkSync(tempPath); } catch {}
-    throw e;
-  }
-}
-
-async function cmdExport(roundIdStr: string, force: boolean) {
+async function cmdExport(roundIdStr: string) {
   const roundId = BigInt(roundIdStr);
   const rpcUrl = process.env.RPC_URL ?? "https://soroban-testnet.stellar.org";
   const networkPassphrase =
@@ -82,7 +49,7 @@ async function cmdExport(roundIdStr: string, force: boolean) {
   const receipt = await client.exportReceipt(roundId);
   const json = serializeReceipt(receipt);
   const filename = `round-${roundId}-receipt.json`;
-  writeFileAtomic(filename, json, force);
+  writeFileSync(filename, json, "utf-8");
   diagnostics.info("wrote", `Wrote ${filename}`);
 }
 
@@ -198,7 +165,7 @@ async function cmdVerify(path: string, jsonMode: boolean, artifactPath?: string)
   process.exit(result.valid ? 0 : 1);
 }
 
-async function cmdRedact(inputPath: string, outputPath?: string, force: boolean = false) {
+async function cmdRedact(inputPath: string, outputPath?: string) {
   let json: string;
   try {
     json = await readCappedReceiptInput(inputPath);
@@ -221,7 +188,7 @@ async function cmdRedact(inputPath: string, outputPath?: string, force: boolean 
   const redacted = redactReceipt(receipt);
   const out = serializeReceipt(redacted);
   const outPath = outputPath ?? (inputPath === "-" ? "receipt.redacted.json" : inputPath.replace(/\.json$/, ".redacted.json"));
-  writeFileAtomic(outPath, out, force);
+  writeFileSync(outPath, out, "utf-8");
   diagnostics.info("wrote-redacted-receipt-to", `Wrote redacted receipt to ${outPath}`);
 }
 
@@ -231,12 +198,9 @@ async function main() {
 
   switch (cmd) {
     case "export": {
-      const args = process.argv.slice(3);
-      const force = args.includes("--force");
-      const filteredArgs = args.filter(a => a !== "--force");
-      const arg = filteredArgs[0];
+      const arg = process.argv[3];
       if (!arg) usage();
-      await cmdExport(arg, force);
+      await cmdExport(arg);
       break;
     }
     case "verify": {
@@ -260,12 +224,9 @@ async function main() {
       break;
     }
     case "redact": {
-      const args = process.argv.slice(3);
-      const force = args.includes("--force");
-      const filteredArgs = args.filter(a => a !== "--force");
-      const arg = filteredArgs[0];
+      const arg = process.argv[3];
       if (!arg) usage();
-      await cmdRedact(arg, filteredArgs[1], force);
+      await cmdRedact(arg, process.argv[4]);
       break;
     }
     default:

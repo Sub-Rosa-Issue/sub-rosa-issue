@@ -223,7 +223,6 @@ export function PasskeyPanel({
             commitment: new Uint8Array(32),
             ciphertext: new Uint8Array([0x61, 0x67, 0x65]),
             auditorBlob: new Uint8Array(1),
-            sealRound: 1,
           },
           escrow: 100_000n,
           bidder: session.account,

@@ -81,11 +81,7 @@ export const Errors = {
   37: {message:"NoValidBids"},
   38: {message:"RoundFull"},
   39: {message:"InvalidLimit"},
-  40: {message:"EscrowNotConserved"},
-  41: {message:"InvalidCursor"},
-  42: {message:"SealRoundTooEarly"},
-  43: {message:"SealRoundTooLate"},
-  44: {message:"InvalidSealRoundZero"}
+  40: {message:"EscrowNotConserved"}
 }
 
 

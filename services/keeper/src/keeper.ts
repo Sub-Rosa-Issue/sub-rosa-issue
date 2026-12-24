@@ -20,11 +20,6 @@ import type { SubRosaClient } from "@sub-rosa/sdk";
 import { openBid, fetchRoundSignature, type DrandClient } from "@sub-rosa/tlock";
 import { compareRoundIds } from "./store.js";
 import {
-  CHECKPOINT_SKIP_STEPS,
-  type KeeperStep,
-  type WatchCheckpoint,
-} from "./checkpoint.js";
-import {
   describeSettlementSkip,
   evaluateVoid,
   readSettlementView,
@@ -41,7 +36,7 @@ import {
   type TimeContext,
 } from "@sub-rosa/time";
 
-export { VOID_GRACE_SECONDS } from "./settlement-guard.js";
+import type { SettlementGuard } from "./settlement-guard.js";
 
 export type KeeperLogger = (msg: string) => void;
 
@@ -61,8 +56,6 @@ export interface KeeperDeps {
    * re-broadcast — that is what stops a restart from resettling a round.
    */
   checkpoint?: WatchCheckpoint;
-  /** Duplicate + contract-rule guard. */
-  settlementGuard?: SettlementGuard;
 }
 
 export interface SkipRecord {
@@ -383,27 +376,11 @@ export async function closeRound(
       log(`settle skipped: checkpoint records the round as settled`);
       result.skipped.push("settle already complete (checkpoint)");
     } else {
-      const guard = deps.settlementGuard;
-      if (guard) {
-        const view = await readSettlementView(sdk, rid, clock.nowSeconds());
-        const checked = guard.checkSettle(view);
-        if (!checked.allowed) {
-          result.guardSkip = contractRefusal(checked.event);
-          const reason = describeSettlementSkip(checked.event);
-          result.skipped.push(`settle refused: ${reason}`);
-          log(`settle refused for round ${rid}: ${reason}`);
-          round = await sdk.getRound(rid);
-          result.finalStatus = round.status.tag;
-          return result;
-        }
-        guard.markSubmitted(rid);
-      }
       try {
         await sdk.settle(rid);
         result.settled = true;
         log(`settled round ${rid}`);
         recordStep(deps, rid, "settle");
-        guard?.markTerminal(rid, "settled ok");
       } catch (e) {
         if (errorMatches(e, ["AlreadySettled", "NotCleared", "WrongStatus"])) {
           result.skipped.push(`settle skipped: ${errorName(e)}`);
@@ -412,9 +389,7 @@ export async function closeRound(
           if (errorMatches(e, ["AlreadySettled"])) {
             recordStep(deps, rid, "settle");
           }
-          guard?.markTerminal(rid, `skipped: ${errorName(e)}`);
         } else {
-          guard?.markRetryable(rid, errorName(e));
           throw e;
         }
       }
