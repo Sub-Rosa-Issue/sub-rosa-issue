@@ -97,11 +97,11 @@ export function ObserverView({
           <TimingPanel
             deadlines={[
               // Deadlines arrive as unix seconds; the panel works in ms.
-              ...(live?.round.commitDeadline != null
-                ? [{ id: "commit", timeMs: Number(live.round.commitDeadline) * 1000 }]
+              ...(live?.round.commit_deadline != null
+                ? [{ id: "commit", timeMs: Number(live.round.commit_deadline) * 1000 }]
                 : []),
-              ...(live?.round.revealDeadline != null
-                ? [{ id: "reveal", timeMs: Number(live.round.revealDeadline) * 1000 }]
+              ...(live?.round.reveal_deadline != null
+                ? [{ id: "reveal", timeMs: Number(live.round.reveal_deadline) * 1000 }]
                 : []),
             ]}
             onRefresh={onRefresh}

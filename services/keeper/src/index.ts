@@ -81,6 +81,17 @@ export {
   type WatchCheckpoint,
 } from "./checkpoint.js";
 export {
+  RECONCILE_EXIT,
+  parseCheckpointFile,
+  parseStoreFile,
+  reconcileFiles,
+  reconcileProgress,
+  runReconcileCli,
+  type ReconcileEntry,
+  type ReconcileReport,
+  type UnreadableReport,
+} from "./reconcile.js";
+export {
   createStatusServer,
   createStatusHandler,
   withGracefulShutdown,

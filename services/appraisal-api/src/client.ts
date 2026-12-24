@@ -11,6 +11,7 @@ import { x402Client, x402HTTPClient } from "@x402/core/client";
 import type { Network, PaymentRequired, SettleResponse } from "@x402/core/types";
 import { createEd25519Signer } from "@x402/stellar";
 import { ExactStellarScheme as ClientStellarScheme } from "@x402/stellar/exact/client";
+import { fetchWithTimeout, systemClock } from "@sub-rosa/time";
 
 import {
   assertAppraisalBodyBytes,
@@ -25,6 +26,12 @@ export interface PaidClientConfig {
   network?: Network;
   /** Optional custom Soroban RPC URL. */
   rpcUrl?: string;
+  /**
+   * Timeout (ms) applied to each HTTP request the client makes (the probe and
+   * the paid retry). Integer between 100 and 300_000. Default: the shared
+   * `DEFAULT_REQUEST_TIMEOUT_MS` (10_000).
+   */
+  requestTimeoutMs?: number;
   /**
    * Expected payment quote. When set, the 402 offer is validated before any
    * signed payment is built: asset/destination must match, amount must be
@@ -256,7 +263,7 @@ function quoteExpiry(entry: Record<string, unknown>): number | undefined {
 export function assertChallengeMatchesQuote(
   paymentRequired: PaymentRequired,
   expected: ExpectedQuote,
-  nowSeconds: () => number = () => Math.floor(Date.now() / 1000),
+  nowSeconds: () => number = () => systemClock.nowSeconds(),
 ): void {
   const entry = firstQuote(paymentRequired);
   if (!entry) {
@@ -438,7 +445,7 @@ export function assertPaymentQuoteAllowed(
     );
   }
   const nowSeconds =
-    expected.nowSeconds ?? Math.floor(Date.now() / 1000);
+    expected.nowSeconds ?? systemClock.nowSeconds();
   if (expected.expiresAt !== undefined) {
     if (!Number.isSafeInteger(expected.expiresAt) || expected.expiresAt < 0) {
       throw new AppraisalQuoteRefusalError("QUOTE_INVALID", "expected expiresAt is invalid");
@@ -467,8 +474,29 @@ export function assertPaymentQuoteAllowed(
     }
   }
 }
+function assertUrlHasNoCredentials(rawUrl: string, label: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*@/i.test(rawUrl.trim())) {
+      throw new Error(`${label}: must not contain credentials`);
+    }
+    throw new Error(`${label}: must be a valid HTTP or HTTPS URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`${label}: must use http:// or https://`);
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error(`${label}: must not contain credentials`);
+  }
+}
+
 /** Build a paid-fetch function bound to a payer wallet. */
 export function createPaidFetch(config: PaidClientConfig) {
+  if (config.rpcUrl !== undefined) {
+    assertUrlHasNoCredentials(config.rpcUrl, "rpcUrl");
+  }
   const network = config.network ?? "stellar:testnet";
   const signer = createEd25519Signer(config.secret, network);
   const rpcConfig = config.rpcUrl ? { url: config.rpcUrl } : undefined;
@@ -487,7 +515,7 @@ export function createPaidFetch(config: PaidClientConfig) {
     // oversized / credential-like bodies still fail here with no payment.
     assertPaidRequestBodyAllowed(init, { requireBody: false });
 
-    const first = await fetch(url, init);
+    const first = await fetchWithTimeout(url, init, { timeoutMs: config.requestTimeoutMs });
     if (first.status !== 402) {
       return { status: first.status, body: await parseJsonResponse<T>(first) };
     }
@@ -540,10 +568,14 @@ export function createPaidFetch(config: PaidClientConfig) {
     const payload = await http.createPaymentPayload(paymentRequired);
     const payHeaders = http.encodePaymentSignatureHeader(payload);
 
-    const paid = await fetch(url, {
-      ...init,
-      headers: { ...(init.headers ?? {}), ...payHeaders },
-    });
+    const paid = await fetchWithTimeout(
+      url,
+      {
+        ...init,
+        headers: { ...(init.headers ?? {}), ...payHeaders },
+      },
+      { timeoutMs: config.requestTimeoutMs },
+    );
     const body = await parseJsonResponse<T>(paid);
 
     if (paid.status !== 200) {

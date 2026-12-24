@@ -62,7 +62,7 @@ export interface AppraisalRequest {
 }
 
 export interface Appraisal {
-  model: typeof APPRAISALMODEL;
+  model: typeof APPRAISAL_MODEL;
   itemRef: string;
   inputsHash: string;
   fairValue: number;
@@ -93,7 +93,7 @@ function canonical(value: unknown): string {
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, v]) => v !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k], v]) => `${JSON.stringify(k)}:${canonical(v)}`);
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`);
     return `{${entries.join(",")}}`;
   }
   return JSON.stringify(value ?? null);
@@ -156,6 +156,41 @@ export function assertNoCredentialFields(value: unknown): void {
   assertNoCredentialFieldsDeep(value);
 }
 
+/** Documented top-level request keys — anything else is rejected. */
+export const APPRAISAL_REQUEST_KEYS = Object.freeze([
+  "itemRef",
+  "basePrice",
+  "category",
+  "attributes",
+] as const);
+
+/** Documented attribute score keys — anything else is rejected. */
+export const APPRAISAL_ATTRIBUTE_KEYS = Object.freeze([
+  "quality",
+  "demand",
+  "scarcity",
+  "risk",
+] as const);
+
+const ALLOWED_REQUEST_KEYS: ReadonlySet<string> = new Set(APPRAISAL_REQUEST_KEYS);
+const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set(APPRAISAL_ATTRIBUTE_KEYS);
+
+/**
+ * Closed-schema guard: unknown keys fail closed with a stable message that
+ * never echoes submitted field names or values (callers may have mistyped a
+ * payment/secret field into the body).
+ */
+function assertOnlyAllowedKeys(
+  obj: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+): void {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) {
+      throw new AppraisalInputError("request contains unknown fields");
+    }
+  }
+}
+
 /** Mint a payment quote for one appraisal call. Pure except for `nowSeconds`. */
 export function buildAppraisalQuote(params: {
   asset: string;
@@ -200,6 +235,8 @@ export function parseAppraisalRequest(raw: unknown): AppraisalRequest {
   // before any payment is offered or settled.
   assertNoCredentialFieldsDeep(raw);
   const o = raw as Record<string, unknown>;
+  // Closed schema: misspelled payment/appraisal fields must not be silently ignored.
+  assertOnlyAllowedKeys(o, ALLOWED_REQUEST_KEYS);
   if (typeof o.itemRef !== "string" || o.itemRef.trim() === "") {
     throw new AppraisalInputError("itemRef must be a non-empty string");
   }
@@ -221,11 +258,12 @@ export function parseAppraisalRequest(raw: unknown): AppraisalRequest {
   }
   const attrs: AppraisalAttributes = {};
   if (o.attributes !== undefined) {
-    if (typeof o.attributes !== "object" || o.attributes === null) {
+    if (typeof o.attributes !== "object" || o.attributes === null || Array.isArray(o.attributes)) {
       throw new AppraisalInputError("attributes must be an object");
     }
     const a = o.attributes as Record<string, unknown>;
-    for (const key of ["quality", "demand", "scarcity", "risk"] as const) {
+    assertOnlyAllowedKeys(a, ALLOWED_ATTRIBUTE_KEYS);
+    for (const key of APPRAISAL_ATTRIBUTE_KEYS) {
       if (a[key] !== undefined) {
         const v = a[key];
         if (typeof v !== "number" || !Number.isFinite(v)) {
@@ -275,7 +313,7 @@ export function appraise(req: AppraisalRequest): Appraisal {
   const suggestedMaxBid = round2(fairValue * (0.8 + 0.15 * confidence));
 
   const rationale = [
-    `base ${req.basePrice} USDC scaled by quality×${round2(qualityF)}, demand×ä{round2(demandF)}, scarcity×ä{round2(scarcityF)}, risk×ä{round2(riskF)}`,
+    `base ${req.basePrice} USDC scaled by quality×${round2(qualityF)}, demand×${round2(demandF)}, scarcity×${round2(scarcityF)}, risk×${round2(riskF)}`,
     `category '${req.category ?? "none"}' multiplier ×${categoryF}`,
     `${provided}/4 attributes supplied → confidence ${confidence}`,
     `suggested max bid is fair value × ${round2(0.8 + 0.15 * confidence)} to preserve margin`,

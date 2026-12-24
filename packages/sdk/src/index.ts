@@ -19,6 +19,19 @@ export {
   contractErrorCode,
 } from "./preflight.js";
 export {
+  PREFLIGHT_COST_METRICS,
+  PREFLIGHT_COST_REPORT_VERSION,
+  PreflightCostInputError,
+  summarizePreflightCosts,
+  type PreflightCostFailure,
+  type PreflightCostGroup,
+  type PreflightCostInput,
+  type PreflightCostMetric,
+  type PreflightCostMetrics,
+  type PreflightCostReport,
+  type PreflightMetricSummary,
+} from "./preflight-cost.js";
+export {
   createOzChannelsSubmitter,
   createOzChannelsSubmitterFromEnv,
   type OzChannelsSubmitterConfig,
@@ -70,10 +83,32 @@ export {
   type EscrowConservationTotals,
   type ProveEscrowConservationOptions,
 } from "./conservation.js";
+// Operator-facing explanation of a conservation report (issue #722).
 export {
+  describeEscrowConservation,
+  renderEscrowConservationText,
+  type DescribeEscrowConservationOptions,
+  type EscrowAmountView,
+  type EscrowConservationVerdict,
+  type EscrowConservationView,
+  type EscrowIssueCategory,
+  type EscrowIssueGroupView,
+} from "./conservation-report.js";
+export {
+  MAINNET_NETWORK_PASSPHRASE,
+  assertEndpointTransportSecurity,
+  assertNoUrlCredentials,
+  describeNetworkPassphraseMismatch,
+  hasUrlCredentials,
+  isLoopbackHost,
+  isMainnetPassphrase,
+  networkDisplayName,
+  networkPassphrasesMatch,
+  SubRosaNetworkPassphraseMismatchError,
   validateContractNetwork,
   validatePasskeySession,
   type ContractNetworkValidationConfig,
+  type EndpointTransportSecurityOptions,
   type NetworkValidationServer,
   type PasskeySessionBinding,
   type SessionBindingTarget,
@@ -159,6 +194,7 @@ export {
   type BidReceiptEntry,
   RECEIPT_VERSION,
 } from "./receipt.js";
+export { truncateStrings, truncateError, type TruncateOptions } from "./truncate.js";
 export {
   redactReceipt,
   type RedactOptions,
@@ -215,12 +251,30 @@ export {
   type DashboardSnapshot,
 } from "./status.js";
 
+// Pure diff between two keeper status snapshots (issue #716).
+export {
+  compareRoundIds,
+  diffKeeperStatusSnapshots,
+  type CommonRoundChange,
+  type CompareStatusSnapshotsOptions,
+  type HealthDiff,
+  type MissingRound,
+  type RoundMissingReason,
+  type SideCounts,
+  type StatusDiff,
+  type StatusSnapshot,
+} from "./status-diff.js";
+
 // Fetch client for the keeper status API.
 export {
   KeeperStatusClient,
+  MAX_STATUS_RESPONSE_BYTES,
   StatusApiError,
   StatusJsonParseError,
+  StatusRedirectError,
+  StatusResponseTooLargeError,
   KeeperStatusTimeoutError,
+  isHttpRedirectStatus,
   redactUrlUserinfo,
   type KeeperReadiness,
   type KeeperNotReadyReason,
