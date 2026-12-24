@@ -40,7 +40,6 @@ const bidState = (revealed: boolean): BidState => ({
   escrow: 1n,
   revealed_nonce: revealed ? Buffer.alloc(32) : undefined,
   revealed_value: revealed ? 1n : undefined,
-  revealed_nonce: revealed ? Buffer.alloc(32) : undefined,
   settled: false,
   valid: revealed,
 });

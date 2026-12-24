@@ -1,12 +1,53 @@
-# Lifecycle transcript
+# Sub Rosa web app
 
-The demo lifecycle lists recorded phases as a transcript as well as a visual
-player. Use **Play** to step through the rows, select a row to seek, or use the
-arrow keys and Home/End while a row is focused. Rows sharing a timestamp receive
-the same deterministic event label. Automatic playback never moves keyboard
-focus and is disabled when reduced motion is requested.
+The monitoring dashboard lives in `src/pages/DashboardPage.tsx` and reads data
+through `src/hooks/useDashboardData.ts`.
 
-Example: selecting the second row in the demo transcript changes the active
-label to `Phase 02 · Agents commit`; pressing ArrowDown from the first row
-focuses and selects the second row. The transcript remains usable with playback
-paused and with reduced motion enabled.
+## Dashboard data freshness
+
+`projectDashboardFreshness` in `src/dashboard/freshness.ts` builds a typed
+freshness projection for each public dashboard section.
+
+- `round` uses `meta.fetchedAt`.
+- `keeper` uses the newest valid `keeper.lastActionAt` or action-history timestamp.
+- `bidders` and `settlement` have no section timestamp and report `unknown`.
+- Missing or invalid timestamps report `unknown`.
+- Future timestamps have zero age and report `fresh`.
+
+The dashboard shows the projection in `FreshnessBreakdown`, including last
+observed time, age, source (`Fixture` or `Live`), and a text freshness status.
+The age indicator updates on a local one-second timer without network requests.
+A change of contract or round replaces the data and clears old observations.
+
+### Reproducible example
+
+```ts
+import { DASHBOARD_FIXTURE } from "./src/dashboard/fixture";
+import { projectDashboardFreshness } from "./src/dashboard/freshness";
+
+const freshness = projectDashboardFreshness(DASHBOARD_FIXTURE, {
+  nowMs: Date.parse("2026-06-01T17:20:00.000Z"),
+  source: "fixture",
+});
+
+for (const section of freshness.sections) {
+  console.log(
+    `${section.label}: ${section.state} (${section.ageMs ?? "unknown"})`,
+  );
+}
+```
+
+Expected output:
+
+```text
+Round Status: stale (313800)
+Keeper Status: stale (313800)
+Bidder Progress: unknown (unknown)
+Settlement: unknown (unknown)
+```
+
+## Lifecycle transcript helpers
+
+The helpers in `src/demo/trace.ts` build transcript rows, calculate keyboard
+targets and update playback state. See `src/demo/lifecycle-playback.test.ts`
+for examples. The player still needs to connect these helpers to its controls.

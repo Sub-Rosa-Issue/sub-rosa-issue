@@ -168,7 +168,7 @@ const requestBody = JSON.stringify(req);
   const expectedAsset = config.appraisalAsset ?? config.mandate.appraisalAsset;
   const expectedDestination = config.appraisalPayTo ?? config.mandate.appraisalPayTo;
 
-  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)…`);
+  log(`paying appraisal (${stroopsToUsdc(quotedPrice)} USDC)`);
   const paidFetch = dependencies.createPaidFetch({
     secret: config.sessionSecret,
     network: config.x402Network ?? "stellar:testnet",
@@ -206,7 +206,7 @@ const requestBody = JSON.stringify(req);
 
   const { bidValue, escrow } = bidFromAppraisal(appraisal.suggestedMaxBid, config.mandate);
   assertBidWithinMandate(config.mandate, bidValue, escrow);
-  log(`appraisal -> bid ${stroopsToUsdc(bidValue)} USDC (escrow ${stroopsToUsdc(escrow)})`);
+  log("appraisal -> bid " + stroopsToUsdc(bidValue) + " USDC (escrow " + stroopsToUsdc(escrow) + ")");
 
   assertCommitEligible(await reader.getRound(roundId), roundId, clock);
   const drand = config.drand ?? quicknet();
