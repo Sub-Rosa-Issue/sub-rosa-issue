@@ -436,6 +436,103 @@
   color: var(--muted);
 }
 
+/* Participation changes since the previous refresh */
+.dashboard-bidder-changes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface-0);
+  border-radius: var(--radius-xs);
+  font-size: 0.75rem;
+}
+
+.dashboard-bidder-changes-label {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.dashboard-bidder-change-count {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.dashboard-bidder-change-count.committed {
+  color: #ffc107;
+}
+
+.dashboard-bidder-change-count.revealed {
+  color: var(--green);
+}
+
+.dashboard-bidder-change-count.settled {
+  color: #6ef5b0;
+}
+
+.dashboard-bidder-filter {
+  margin-left: auto;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+  color: var(--ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dashboard-bidder-filter[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.dashboard-bidder-filter:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.dashboard-bidder-table tr.bidder-changed td {
+  background: rgba(110, 245, 176, 0.04);
+}
+
+.dashboard-bidder-change-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.dashboard-bidder-change-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.375rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.625rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dashboard-bidder-change-badge.committed {
+  background: rgba(255, 193, 7, 0.12);
+  color: #ffc107;
+}
+
+.dashboard-bidder-change-badge.revealed {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.dashboard-bidder-change-badge.settled {
+  background: rgba(110, 245, 176, 0.12);
+  color: #6ef5b0;
+}
+
 .dashboard-empty-message {
   color: var(--muted);
   text-align: center;
