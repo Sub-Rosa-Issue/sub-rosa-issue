@@ -11,6 +11,15 @@
 import { createHash } from "node:crypto";
 
 export const APPRAISAL_MODEL = "subrosa-appraisal/v1";
+export const APPRAISAL_CATEGORIES = [
+  "grant",
+  "rfp",
+  "bounty",
+  "spectrum",
+  "procurement",
+  "collectible",
+] as const;
+export type AppraisalCategory = (typeof APPRAISAL_CATEGORIES)[number];
 
 /** Safety bounds for free-text fields. Generous, but caps integrator footguns. */
 export const MAX_ITEMREF_LENGTH = 256;
@@ -73,7 +82,7 @@ export interface Appraisal {
   rationale: string[];
 }
 
-const CATEGORY_MULTIPLIERS: Record<string, number> = {
+const CATEGORY_MULTIPLIERS: Record<AppraisalCategory, number> = {
   grant: 1.0,
   rfp: 1.05,
   bounty: 0.95,
@@ -296,7 +305,12 @@ export function appraise(req: AppraisalRequest): Appraisal {
   const demandF = 0.6 + 0.8 * demand; // 0.60 .. 1.40
   const scarcityF = 0.7 + 0.6 * scarcity; // 0.70 .. 1.30
   const riskF = 1 - 0.4 * risk; // 1.00 .. 0.60
-  const categoryF = req.category ? (CATEGORY_MULTIPLIERS[req.category] ?? 1.0) : 1.0;
+  const knownCategory = APPRAISAL_CATEGORIES.find(
+    (category) => category === req.category,
+  );
+  const categoryF = knownCategory
+    ? CATEGORY_MULTIPLIERS[knownCategory]
+    : 1.0;
 
   const fairValue = round2(req.basePrice * qualityF * demandF * scarcityF * riskF * categoryF);
 

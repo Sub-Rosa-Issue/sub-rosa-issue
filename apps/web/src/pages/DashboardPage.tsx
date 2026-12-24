@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Sub Rosa contributors
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { useDashboardData } from "../hooks/useDashboardData";
+import { buildDashboardSnapshot } from "../dashboard/snapshot";
 import {
   DashboardSnapshotImportError,
   readDashboardSnapshotFile,
 } from "../dashboard/snapshot-import";
+import type { DashboardData } from "../dashboard/types";
+import { isStale, useDashboardData } from "../hooks/useDashboardData";
+import { useTime } from "../lib/time";
 import { LOGO_SRC } from "../lib/chain";
 import {
   RoundStatusCard,
@@ -14,6 +17,7 @@ import {
   SettlementCard,
   DashboardEmptyState,
   DashboardErrorState,
+  FreshnessBreakdown,
 } from "../components/dashboard";
 
 function StaleBanner({ fetchedAt }: { fetchedAt: string }) {
@@ -68,7 +72,7 @@ function RecordedSnapshotBanner({ recordedAt }: { recordedAt: string }) {
     <div className="dashboard-recorded-banner" role="status">
       <strong>Recorded snapshot</strong>
       <span>
-        Live polling is paused. Showing data recorded at{" "}
+        Live data is hidden. Showing data recorded at{" "}
         {formatRecordedAt(recordedAt)}.
       </span>
     </div>
@@ -97,32 +101,43 @@ function SnapshotImportErrorBanner({
 
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const {
-    data,
-    loading,
-    error,
-    stale,
-    refetch,
-    snapshot,
-    source,
-    recordedAt,
-    importSnapshot,
-    exitInspection,
-  } = useDashboardData();
+  const live = useDashboardData();
+  const { refetch } = live;
+  const { clock } = useTime();
+  // A recorded snapshot only replaces what this page shows. The live hook keeps
+  // running, so its cross-tab polling lease is unaffected.
+  const [recorded, setRecorded] = useState<DashboardData | null>(null);
+  const inspecting = recorded !== null;
+  const recordedSnapshot = useMemo(
+    () =>
+      recorded &&
+      // Projected from the recorded status alone: the live drand clock must not
+      // turn sealed data into revealed data.
+      buildDashboardSnapshot(
+        recorded,
+        false,
+        isStale(recorded.meta.fetchedAt, clock.nowMs()),
+        null,
+      ),
+    [recorded, clock],
+  );
+  const data = recorded ?? live.data;
+  const loading = !inspecting && live.loading;
+  const error = inspecting ? null : live.error;
+  const snapshot = recordedSnapshot ?? live.snapshot;
+  const freshness = inspecting ? null : live.freshness;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<DashboardSnapshotImportError | null>(
     null,
   );
-  const inspecting = source === "recorded";
 
   async function onSnapshotFile(file: File | undefined): Promise<void> {
     if (!file) return;
     setImportError(null);
     setImporting(true);
     try {
-      const recorded = await readDashboardSnapshotFile(file);
-      importSnapshot(recorded);
+      setRecorded(await readDashboardSnapshotFile(file));
     } catch (e) {
       setImportError(
         e instanceof DashboardSnapshotImportError
@@ -170,7 +185,10 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
             <button
               type="button"
               className="secondary-action compact"
-              onClick={exitInspection}
+              onClick={() => {
+                setRecorded(null);
+                setImportError(null);
+              }}
             >
               Exit snapshot
             </button>
@@ -190,7 +208,7 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
             onClick={refetch}
             disabled={loading || inspecting}
           >
-            {loading ? "Refreshing..." : inspecting ? "Live paused" : "Refresh"}
+            {loading ? "Refreshing..." : inspecting ? "Live hidden" : "Refresh"}
           </button>
           <button type="button" className="secondary-action compact" onClick={goHome}>
             Back to home
@@ -209,9 +227,9 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <p>Real-time keeper actions and settlement status</p>
       </motion.header>
 
-      {inspecting && recordedAt && <RecordedSnapshotBanner recordedAt={recordedAt} />}
+      {recorded && <RecordedSnapshotBanner recordedAt={recorded.meta.fetchedAt} />}
       {importError && <SnapshotImportErrorBanner error={importError} />}
-      {!inspecting && stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
+      {!inspecting && live.stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
 
       {loading && !data ? (
         <LoadingState />
@@ -220,21 +238,24 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
       ) : !data ? (
         <DashboardEmptyState />
       ) : (
-        <motion.div
-          className="dashboard-grid"
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ ...transition, delay: 0.1 }}
-        >
-          <div className="dashboard-column">
-            <RoundStatusCard data={data} snapshot={snapshot!} />
-            <SettlementCard data={data} />
-          </div>
-          <div className="dashboard-column">
-            <KeeperStatusCard data={data} snapshot={snapshot!} />
-            <BidderProgressCard data={data} />
-          </div>
-        </motion.div>
+        <>
+          {freshness && <FreshnessBreakdown freshness={freshness} />}
+          <motion.div
+            className="dashboard-grid"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...transition, delay: 0.1 }}
+          >
+            <div className="dashboard-column">
+              <RoundStatusCard data={data} snapshot={snapshot!} />
+              <SettlementCard data={data} />
+            </div>
+            <div className="dashboard-column">
+              <KeeperStatusCard data={data} snapshot={snapshot!} />
+              <BidderProgressCard key={inspecting ? "recorded" : "live"} data={data} />
+            </div>
+          </motion.div>
+        </>
       )}
       </main>
     </div>

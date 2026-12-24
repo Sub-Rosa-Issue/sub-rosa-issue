@@ -54,7 +54,10 @@ export type PreflightBudgetReasonCode =
 export interface PreflightBudgetThresholds {
   transactionFeeStroops?: bigint | number;
   minResourceFeeStroops?: bigint | number;
-  /** Ceiling for `transactionFee + minResourceFee`. */
+  /**
+   * Ceiling for the full fee. An assembled transaction's fee already contains
+   * the resource fee, so this is compared with `transactionFee` alone.
+   */
   totalFeeStroops?: bigint | number;
   instructions?: number;
   readOnlyEntries?: number;
@@ -216,31 +219,16 @@ function line(
   };
 }
 
+/**
+ * `TransactionBuilder.build()` adds the Soroban resource fee to the inclusion
+ * fee, so the assembled transaction's fee is the total. Adding `minResourceFee`
+ * again would count it twice.
+ */
 function totalFeeLine(
   transactionFee: NormalizedInteger,
-  minResourceFee: NormalizedInteger,
   thresholdRaw: unknown,
 ): PreflightBudgetLine {
-  if (!transactionFee.ok || !minResourceFee.ok) {
-    const threshold = hasThreshold(thresholdRaw)
-      ? normalizeInteger(thresholdRaw)
-      : ({ ok: true, value: null } as const);
-    return {
-      resource: "total_fee",
-      unit: "stroops",
-      observed: null,
-      threshold: threshold.ok ? threshold.value : null,
-      headroom: null,
-      reason: "inconsistent_unit",
-    };
-  }
-
-  const observed =
-    transactionFee.value !== null && minResourceFee.value !== null
-      ? { ok: true as const, value: transactionFee.value + minResourceFee.value }
-      : { ok: true as const, value: null };
-
-  return line("total_fee", "stroops", observed, thresholdRaw, normalizeInteger);
+  return line("total_fee", "stroops", transactionFee, thresholdRaw, normalizeInteger);
 }
 
 function toNumber(value: bigint | number | null): number | null {
@@ -309,7 +297,7 @@ export function evaluatePreflightBudget(
       thresholds.minResourceFeeStroops,
       normalizeInteger,
     ),
-    totalFeeLine(transactionFee, minResourceFee, thresholds.totalFeeStroops),
+    totalFeeLine(transactionFee, thresholds.totalFeeStroops),
     countLine(
       "instructions",
       "instructions",

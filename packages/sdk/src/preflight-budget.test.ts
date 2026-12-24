@@ -13,7 +13,8 @@ function source(
   return {
     operation: "commit",
     ok: true,
-    fee: { transactionFee: 200, minResourceFee: 24_500n },
+    // 200 stroops inclusion fee plus the 24,500 stroops resource fee.
+    fee: { transactionFee: 24_700, minResourceFee: 24_500n },
     resources: {
       instructions: 150_000,
       readOnlyEntries: 8,
@@ -35,7 +36,7 @@ function lineFor(
 describe("evaluatePreflightBudget", () => {
   it("uses exact thresholds: equal values are at threshold, not over budget", () => {
     const report = evaluatePreflightBudget(source(), {
-      transactionFeeStroops: 200n,
+      transactionFeeStroops: 24_700n,
       minResourceFeeStroops: 24_500n,
       totalFeeStroops: 24_700n,
       instructions: 150_000,
@@ -64,7 +65,7 @@ describe("evaluatePreflightBudget", () => {
     const total = minResourceFee + 200n;
 
     const report = evaluatePreflightBudget(
-      source({ fee: { transactionFee: 200, minResourceFee } }),
+      source({ fee: { transactionFee: total as unknown as number, minResourceFee } }),
       {
         minResourceFeeStroops: minResourceFee,
         totalFeeStroops: total + 1n,
@@ -81,6 +82,14 @@ describe("evaluatePreflightBudget", () => {
     assert.equal(totalLine.observed, total);
     assert.equal(totalLine.headroom, 1n);
     assert.equal(totalLine.reason, "within_budget");
+    assert.equal(report.withinBudget, true);
+  });
+
+  it("does not count the resource fee twice in the total", () => {
+    const report = evaluatePreflightBudget(source(), { totalFeeStroops: 25_000n });
+    const total = lineFor(report, "total_fee");
+    assert.equal(total.observed, 24_700n);
+    assert.equal(total.headroom, 300n);
     assert.equal(report.withinBudget, true);
   });
 
@@ -157,7 +166,7 @@ describe("evaluatePreflightBudget", () => {
       transactionFeeStroops: 1.5,
     });
     const line = lineFor(report, "transaction_fee");
-    assert.equal(line.observed, 200n);
+    assert.equal(line.observed, 24_700n);
     assert.equal(line.threshold, null);
     assert.equal(line.headroom, null);
     assert.equal(line.reason, "invalid_threshold");

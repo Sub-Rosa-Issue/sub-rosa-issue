@@ -6,6 +6,7 @@ import {
   type Result,
 } from "@stellar/stellar-sdk/contract";
 import { Errors as RoundContractErrors } from "@sub-rosa/round-bindings";
+import { formatSubRosaError, type PublicDiagnostic } from "./diagnostics.js";
 import { SubRosaPreflightError } from "./errors.js";
 
 export type PreflightOperation =
@@ -44,6 +45,8 @@ export interface PreflightFailureResult {
   ok: false;
   operation: PreflightOperation;
   error: SubRosaPreflightError;
+  /** Serialization-safe diagnostic for this failure. */
+  diagnostic: PublicDiagnostic;
   fee?: PreflightFeeEstimate;
   resources?: PreflightResourceEstimate;
 }
@@ -103,6 +106,7 @@ function failure<T>(
     ok: false,
     operation,
     error,
+    diagnostic: formatSubRosaError(error),
     ...(fee ? { fee } : {}),
     ...(resources ? { resources } : {}),
   };
