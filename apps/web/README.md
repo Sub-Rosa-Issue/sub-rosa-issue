@@ -45,3 +45,9 @@ Keeper Status: stale (313800)
 Bidder Progress: unknown (unknown)
 Settlement: unknown (unknown)
 ```
+
+## Lifecycle transcript helpers
+
+The helpers in `src/demo/trace.ts` build transcript rows, calculate keyboard
+targets and update playback state. See `src/demo/lifecycle-playback.test.ts`
+for examples. The player still needs to connect these helpers to its controls.
