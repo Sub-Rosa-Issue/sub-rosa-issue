@@ -19,6 +19,10 @@ export const LOGO_SRC = "/sub-rosa-logo.png";
 export const RPC_URL = env.VITE_RPC_URL ?? "https://soroban-testnet.stellar.org";
 export const NETWORK = configuredNetworkPassphrase(env);
 export const CONTRACT_ID = env.VITE_CONTRACT_ID;
+/** Public (VITE_*) config the demo action gate compares against the SDK client. */
+export const PUBLIC_ENV: Record<string, string | undefined> = env;
+/** Identity the wallet SDK client is built with; compared against the public config before demo actions. */
+export const SDK_CLIENT_IDENTITY = CONTRACT_ID ? { contractId: CONTRACT_ID, networkPassphrase: NETWORK } : null;
 export const ESCROW_TOKEN_LABEL = env.VITE_ESCROW_TOKEN_LABEL ?? "token";
 export const DEFAULT_ROUND_ID = env.VITE_ROUND_ID ? BigInt(env.VITE_ROUND_ID) : null;
 

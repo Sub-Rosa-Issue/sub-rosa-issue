@@ -2283,8 +2283,12 @@ pub(super) const DOCUMENTED_ERROR_CODES: &[(Error, u32)] = &[
     (Error::NoValidBids, 37),
     (Error::RoundFull, 38),
     (Error::InvalidLimit, 39),
-    // ── 40–49: escrow accounting ──
+    // ── 40–49: escrow accounting, cursor, seal-round window ──
     (Error::EscrowNotConserved, 40),
+    (Error::InvalidCursor, 41),
+    (Error::SealRoundTooEarly, 42),
+    (Error::SealRoundTooLate, 43),
+    (Error::InvalidSealRoundZero, 44),
 ];
 
 /// Convert an `Error` to its on-chain discriminant using the [`repr(u32)`]
@@ -2324,6 +2328,10 @@ pub(super) fn variant_name(e: Error) -> &'static str {
         Error::RoundFull => "RoundFull",
         Error::InvalidLimit => "InvalidLimit",
         Error::EscrowNotConserved => "EscrowNotConserved",
+        Error::InvalidCursor => "InvalidCursor",
+        Error::SealRoundTooEarly => "SealRoundTooEarly",
+        Error::SealRoundTooLate => "SealRoundTooLate",
+        Error::InvalidSealRoundZero => "InvalidSealRoundZero",
     }
 }
 
@@ -2344,7 +2352,7 @@ fn error_discriminants_match_document() {
 
 #[test]
 fn error_codes_have_no_duplicate_discriminants() {
-    // O(n²) is fine: n = 28. Done without `std::collections` because the
+    // O(n²) is fine: n = 32. Done without `std::collections` because the
     // contract's `#![no_std]` applies to this module.
     for (i, (variant_a, code_a)) in DOCUMENTED_ERROR_CODES.iter().enumerate() {
         let name_a = variant_name(*variant_a);
@@ -2371,7 +2379,7 @@ fn error_table_enumerates_every_variant() {
     // DOCUMENTED_ERROR_CODES.
     assert_eq!(
         DOCUMENTED_ERROR_CODES.len(),
-        28,
+        32,
         "DOCUMENTED_ERROR_CODES appears missing entries. The exhaustive \
          `variant_name` match already enforces parity at compile time — \
          update it together with this list and contracts/round/ERRORS.md."

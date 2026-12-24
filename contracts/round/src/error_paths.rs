@@ -46,6 +46,10 @@ const ERROR_PATH_REGISTRY: &[(Error, &'static str)] = &[
     (Error::RoundFull, "error_path_round_full"),
     (Error::InvalidLimit, "error_path_invalid_limit"),
     (Error::EscrowNotConserved, "error_path_escrow_not_conserved"),
+    (Error::InvalidCursor, "error_path_invalid_cursor"),
+    (Error::SealRoundTooEarly, "error_path_seal_round_too_early"),
+    (Error::SealRoundTooLate, "error_path_seal_round_too_late"),
+    (Error::InvalidSealRoundZero, "error_path_invalid_seal_round_zero"),
 ];
 
 fn oversized_bytes(env: &Env, len: u32) -> Bytes {

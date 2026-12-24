@@ -3,7 +3,7 @@ import { publicErrorMessage } from "@sub-rosa/logging/errors";
 import { useEffect, useRef, useState } from "react";
 import type { Round, BidState } from "@sub-rosa/sdk";
 import { useTime } from "../lib/time";
-import { classifyRoundPhase, type RoundPhase } from "../lib/round-phase";
+import { classifyRoundPhase, roundStatusFromTag, type RoundPhase } from "../lib/round-phase";
 
 import type { TimerHandle } from "@sub-rosa/time";
 
@@ -69,13 +69,17 @@ export function buildRoundSnapshot({
     (sum, state) => sum + (state.revealed_value ?? 0n),
     0n,
   );
+  const committedTotal = states.reduce(
+    (sum, state) => sum + (state.escrow ?? 0n),
+    0n,
+  );
   return {
     round,
     bidders,
     bidStates,
-    phase: classifyRoundPhase({ status: round.status, drandPublished }),
+    phase: classifyRoundPhase({ status: roundStatusFromTag(round?.status?.tag), drandPublished }),
     revealCursor: { revealed, total: bidders.length },
-    escrow: { committed: round.escrow ?? 0n, revealed: revealedTotal },
+    escrow: { committed: committedTotal, revealed: revealedTotal },
     sequence,
     polledAt,
   };

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { systemClock } from "@sub-rosa/time";
+import { QUICKNET_HASH, sealBid } from "@sub-rosa/tlock";
 import {
   SubRosaClient,
   SubRosaNetworkMismatchError,
@@ -41,10 +42,22 @@ describe("Passkey session binding fixture test", () => {
       commitment: new Uint8Array(32),
       ciphertext: new Uint8Array([0x61, 0x67, 0x65]),
       auditorBlob: new Uint8Array(1),
+      sealRound: 1,
     },
     escrow: 100_000n,
     bidder: FIXTURE_PUBLIC,
   };
+
+  const offlineDrand = {
+    chain: () => ({
+      info: async () => ({
+        hash: QUICKNET_HASH,
+        public_key:
+          "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
+        schemeID: "bls-unchained-g1-rfc9380",
+      }),
+    }),
+  } as unknown as Parameters<typeof sealBid>[0]["client"];
 
   function createFixtureClient(options: {
     contractId?: string;
@@ -96,7 +109,19 @@ describe("Passkey session binding fixture test", () => {
       account: FIXTURE_PUBLIC,
     });
 
-    await commitWithPasskeySession(matchingSession, client, FAKE_COMMIT_PARAMS);
+    const sealed = await sealBid({
+      contractId: FIXTURE_CONTRACT_ID,
+      bidderId: FIXTURE_PUBLIC,
+      value: 100_000n,
+      nonce: new Uint8Array(32).fill(1),
+      round: 1,
+      revealRound: 1,
+      client: offlineDrand,
+    });
+    await commitWithPasskeySession(matchingSession, client, {
+      ...FAKE_COMMIT_PARAMS,
+      sealed,
+    });
     assert.equal(hasSubmitted(), true, "matching session should have submitted commit");
   });
 

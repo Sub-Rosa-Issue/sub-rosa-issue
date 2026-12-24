@@ -169,6 +169,8 @@ describe("Watch Mode Queue / Store Integration", () => {
           reveal_round: 1n,
           reveal_deadline: 1_000_000n,
           winner: state.winner,
+          winning_bid: state.status === "Cleared" ? 100n : undefined,
+          bidders: state.status === "Cleared" ? ["GWINNER"] : [],
         };
       },
       settle: async (id: bigint) => {
@@ -180,7 +182,17 @@ describe("Watch Mode Queue / Store Integration", () => {
       },
       bidders: async function* () {},
       getSeal: async () => null,
-      getBidState: async () => ({ revealed_value: null }),
+      getBidState: async (id: bigint, bidder: string) => ({
+        escrow: 100n,
+        revealed_value: 100n,
+        settled: false,
+      }),
+      getBiddersPage: async (id: bigint, cursor: any, limit: number) => ({
+        data: id === 20n ? ["GWINNER"] : [],
+        next_cursor: undefined,
+        total: id === 20n ? 1 : 0,
+        has_more: false,
+      }),
       clear: async () => "GWINNER",
       void: async () => {},
       openReveal: async () => {},
@@ -283,11 +295,13 @@ describe("Watch Mode Queue / Store Integration", () => {
 
     // Settle that hangs indefinitely (never resolves)
     const mockSdk = {
-      getRound: async () => ({
+      getRound: async (id: bigint) => ({
         status: { tag: "Cleared" },
         reveal_round: 1n,
         reveal_deadline: 1_000_000n,
         winner: "GWINNER",
+        winning_bid: 100n,
+        bidders: ["GWINNER"],
       }),
       settle: async () => {
         settleStarted = true;
@@ -295,7 +309,17 @@ describe("Watch Mode Queue / Store Integration", () => {
       },
       bidders: async function* () {},
       getSeal: async () => null,
-      getBidState: async () => ({ revealed_value: null }),
+      getBidState: async (id: bigint, bidder: string) => ({
+        escrow: 100n,
+        revealed_value: 100n,
+        settled: false,
+      }),
+      getBiddersPage: async (id: bigint, cursor: any, limit: number) => ({
+        data: id === 30n ? ["GWINNER"] : [],
+        next_cursor: undefined,
+        total: id === 30n ? 1 : 0,
+        has_more: false,
+      }),
       clear: async () => "GWINNER",
       void: async () => {},
       openReveal: async () => {},

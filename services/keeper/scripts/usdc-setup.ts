@@ -1,6 +1,5 @@
 import { normalizeError } from "@sub-rosa/logging/errors";
 import { createLogger } from '@sub-rosa/logging';
-import { assertUsdcSetupGuard } from '@sub-rosa/sdk/asset-config';
 const diagnostics = createLogger("services.keeper.scripts.usdc-setup");
 // USDC asset provisioning (classic operations via Horizon).
 //
@@ -32,22 +31,42 @@ const reqEnv = (n: string): string => {
   return v;
 };
 
+export function assertUsdcSetupGuard(params: {
+  networkPassphrase: string;
+  issuerPublicKey: string;
+  sacContractId: string | undefined;
+  decimals: number | undefined;
+}): void {
+  if (params.networkPassphrase === Networks.PUBLIC) {
+    throw new Error("refusing to run USDC setup on mainnet (public network passphrase)");
+  }
+  const expectedSacContractId = new Asset(ASSET_CODE, params.issuerPublicKey).contractId(params.networkPassphrase);
+  if (params.sacContractId !== undefined && params.sacContractId !== expectedSacContractId) {
+    throw new Error(`SAC contract id mismatch: got ${params.sacContractId}, expected ${expectedSacContractId}`);
+  }
+  const expectedDecimals = 7;
+  if (params.decimals !== undefined && params.decimals !== expectedDecimals) {
+    throw new Error(`decimals mismatch: got ${params.decimals}, expected ${expectedDecimals}`);
+  }
+}
+
 async function main() {
+  const issuerKp = Keypair.fromSecret(reqEnv("ISSUER_SECRET"));
+
   // Refuse mainnet or a SAC contract/decimals mismatch before any tx is built.
   assertUsdcSetupGuard({
     networkPassphrase: NETWORK,
+    issuerPublicKey: issuerKp.publicKey(),
     sacContractId: process.env.USDK_SAC_CONTRACT_ID,
     decimals: process.env.USDK_DECIMALS
       ? Number(process.env.USDK_DECIMALS)
       : undefined,
   });
-
-  const issuerKp = Keypair.fromSecret(reqEnv("ISSUER_SECRET"));
   const operatorKp = Keypair.fromSecret(reqEnv("OPERATOR_SECRET"));
   const bidder1Kp = Keypair.fromSecret(reqEnv("BIDDER1_SECRET"));
   const bidder2Kp = Keypair.fromSecret(reqEnv("BIDDER2_SECRET"));
 
-  const server = new Horizon.Server(NORIZON_URL);
+  const server = new Horizon.Server(HORIZON_URL);
   const asset = new Asset(ASSET_CODE, issuerKp.publicKey());
 
   async function submit(sourceKp: Keypair, op: xdr.Operation) {

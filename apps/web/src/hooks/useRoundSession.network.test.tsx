@@ -23,7 +23,7 @@ let sequence = 0;
 
 const wrapped = (value: unknown) => ({ result: { unwrap: () => value } });
 const contract = {
-  options: { networkPassphrase: TESTNET },
+  options: { contractId: "CA7KSDEYJEPGZEB2ZROTLUWKQQ6GIRIQNGG6Z745MZ34QHP4UJPWODEX", networkPassphrase: TESTNET },
   get_round: async () =>
     wrapped({
       status: { tag: revealing ? "Revealing" : "Open" },
@@ -57,8 +57,9 @@ const contract = {
 // Stub the chain helper: its passphrase readers are the seam these tests use.
 mock.module(new URL("../lib/chain.ts", import.meta.url).href, {
   namedExports: {
-    CONTRACT_ID: "contract",
+    CONTRACT_ID: "CA7KSDEYJEPGZEB2ZROTLUWKQQ6GIRIQNGG6Z745MZ34QHP4UJPWODEX",
     NETWORK: TESTNET,
+    PUBLIC_ENV: { VITE_CONTRACT_ID: "CA7KSDEYJEPGZEB2ZROTLUWKQQ6GIRIQNGG6Z745MZ34QHP4UJPWODEX", VITE_NETWORK_PASSPHRASE: TESTNET },
     LIVE_COMMIT_CLOSE_BEFORE_REVEAL_SECONDS: 10,
     LIVE_COMMIT_WINDOW_SECONDS: 27,
     LIVE_REVEAL_IN_SECONDS: 37,
@@ -67,7 +68,7 @@ mock.module(new URL("../lib/chain.ts", import.meta.url).href, {
     displayError: (e: Error) => e.message,
     formatDemoAmount: String,
     freighterError: () => null,
-    resolveFreighterAddress: async () => "wallet",
+    resolveFreighterAddress: async () => "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     detectChainNetworkPassphrase: async () => chainPassphrase,
     sdkClientNetworkPassphrase: () => sdkPassphrase,
     sha256Bytes: async () => new Uint8Array(32),

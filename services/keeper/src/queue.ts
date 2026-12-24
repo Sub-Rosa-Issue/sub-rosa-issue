@@ -5,6 +5,7 @@ const diagnostics = createLogger("services.keeper.src.queue");
 import {
   KeeperStore,
   normalizeRoundId,
+  parseLeaseMs,
   compareRoundIds,
   type RoundIdInput,
   type WatchedRound,

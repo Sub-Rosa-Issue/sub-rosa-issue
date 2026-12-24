@@ -134,7 +134,7 @@ export function evaluateEscrowConservation(
 
 /** The subset of client reads a conservation walk needs. */
 export interface EscrowConservationSource {
-  getBiddersPage(cursor: number, limit: number): Promise<BiddersPage>;
+  getBiddersPage(cursor: Uint8Array | undefined, limit: number): Promise<BiddersPage>;
   getBidState(bidder: string): Promise<BidState | undefined>;
 }
 
@@ -208,11 +208,13 @@ export async function proveEscrowConservationFromPages(
   let refundable = 0n;
   let winnerEscrow = 0n;
   let declaredTotal: number | undefined;
-  let cursor = 0;
+  let cursor: Uint8Array | undefined;
+  const seenCursors = new Set<string>();
   let pages = 0;
 
   for (;;) {
     const page = await source.getBiddersPage(cursor, pageSize);
+    const cursorLabel = cursor === undefined ? "start" : Buffer.from(cursor).toString("hex");
     pages += 1;
 
     if (declaredTotal === undefined) declaredTotal = page.total;
@@ -220,7 +222,7 @@ export async function proveEscrowConservationFromPages(
       issues.push(
         issue(
           "page_total_drift",
-          `bidder count changed mid-walk: page at cursor ${cursor} reports ` +
+                      `bidder count changed mid-walk: page at cursor ${cursorLabel} reports ` +
             `${page.total} bidders, earlier pages reported ${declaredTotal}`,
         ),
       );
@@ -287,35 +289,46 @@ export async function proveEscrowConservationFromPages(
       );
       break;
     }
-    if (page.next_cursor === 0) break;
-    if (page.next_cursor <= cursor) {
-      issues.push(
-        issue(
-          "cursor_stalled",
-          `next_cursor ${page.next_cursor} did not advance past ${cursor}`,
-        ),
-      );
-      break;
-    }
     if (pages >= maxPages) {
       issues.push(
         issue(
           "cursor_stalled",
-          `index walk exceeded ${maxPages} pages before the cursor reached 0`,
+          `index walk exceeded ${maxPages} pages before the terminal page`,
         ),
       );
       break;
     }
-    if (page.next_cursor > ESCROW_MAX_BIDDERS) {
+    if (!page.has_more) {
+      if (page.next_cursor !== undefined && page.next_cursor !== null) {
+        issues.push(
+          issue(
+            "cursor_stalled",
+            "terminal page must not carry a continuation cursor",
+          ),
+        );
+      }
+      break;
+    }
+    if (!(page.next_cursor instanceof Uint8Array)) {
       issues.push(
         issue(
           "cursor_stalled",
-          `next_cursor ${page.next_cursor} points past the contract maximum of ` +
-            `${ESCROW_MAX_BIDDERS} bidders`,
+          "page with has_more=true is missing a continuation cursor",
         ),
       );
       break;
     }
+    const nextKey = Buffer.from(page.next_cursor).toString("hex");
+    if (seenCursors.has(nextKey)) {
+      issues.push(
+        issue(
+          "cursor_stalled",
+          `continuation cursor ${nextKey} repeated during the walk`,
+        ),
+      );
+      break;
+    }
+    seenCursors.add(nextKey);
     cursor = page.next_cursor;
   }
 

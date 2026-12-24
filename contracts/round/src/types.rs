@@ -37,6 +37,13 @@ pub enum Error {
     InvalidLimit = 39,
     // Escrow accounting
     EscrowNotConserved = 40,
+    // Validation / pagination cursor
+    InvalidCursor = 41,
+    // Seal-round window (issue #376): a seal must name the round the auction
+    // committed to open — exactly `Round::reveal_round`, never ±1 or 0.
+    SealRoundTooEarly = 42,
+    SealRoundTooLate = 43,
+    InvalidSealRoundZero = 44,
 }
 
 /// Round lifecycle. Mirrors the state machine in PRD §6.

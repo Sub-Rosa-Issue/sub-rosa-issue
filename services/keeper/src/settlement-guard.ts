@@ -440,13 +440,14 @@ export async function readSettlementView(
   let total = round.bidders?.length ?? 0;
   const index: string[] = [];
   try {
-    let cursor = 0;
+    let cursor: Uint8Array | undefined = undefined;
     for (;;) {
       const page = await reader.getBiddersPage(roundId, cursor, BIDDER_PAGE_SIZE);
       total = page.total;
       for (const bidder of page.data) index.push(bidder);
-      if (page.next_cursor === 0 || index.length >= total) break;
-      cursor = page.next_cursor;
+      if (!page.has_more || index.length >= total) break;
+      if (!page.next_cursor || page.next_cursor.length === 0) break;
+      cursor = new Uint8Array(page.next_cursor);
     }
   } catch {
     // Keep the bidders read so far: an incomplete page must be refused, not

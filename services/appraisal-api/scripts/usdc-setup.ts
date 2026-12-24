@@ -1,6 +1,5 @@
 import { normalizeError } from "@sub-rosa/logging/errors";
 import { createLogger } from '@sub-rosa/logging';
-import { assertUsdcSetupAsset } from '@sub-rosa/sdk/asset-config';
 const diagnostics = createLogger("services.appraisal-api.scripts.usdc-setup");
 // USDC asset provisioning for the x402 e2e (classic ops via Horizon).
 // Trustlines for the payer (client) + resource server, and mint USDC to the
@@ -28,6 +27,25 @@ const reqEnv = (n: string): string => {
   return v;
 };
 
+export function assertUsdcSetupAsset(params: {
+  networkPassphrase: string;
+  issuerPublicKey: string;
+  sacContractId: string | undefined;
+  decimals: number | undefined;
+}): void {
+  if (params.networkPassphrase === Networks.PUBLIC) {
+    throw new Error("refusing to run USDC setup on mainnet (public network passphrase)");
+  }
+  const expectedSacContractId = new Asset(ASSET_CODE, params.issuerPublicKey).contractId(params.networkPassphrase);
+  if (params.sacContractId !== undefined && params.sacContractId !== expectedSacContractId) {
+    throw new Error(`SAC contract id mismatch: got ${params.sacContractId}, expected ${expectedSacContractId}`);
+  }
+  const expectedDecimals = 7;
+  if (params.decimals !== undefined && params.decimals !== expectedDecimals) {
+    throw new Error(`decimals mismatch: got ${params.decimals}, expected ${expectedDecimals}`);
+  }
+}
+
 async function main() {
   const issuerKp = Keypair.fromSecret(reqEnv("ISSUER_SECRET"));
   const clientKp = Keypair.fromSecret(reqEnv("CLIENT_SECRET"));
@@ -36,6 +54,7 @@ async function main() {
   // Refuse mainnet and SAC/decimals mismatches before any transaction is built.
   assertUsdcSetupAsset({
     networkPassphrase: NETWORK,
+    issuerPublicKey: issuerKp.publicKey(),
     sacContractId: process.env.USDK_SAC_CONTRACT_ID,
     decimals: process.env.USDK_DECIMALS
       ? Number(process.env.USDK_DECIMALS)
