@@ -344,6 +344,16 @@ export async function runWatchLoop(params: RunWatchLoopParams): Promise<void> {
           settlementGuard.markTerminal(roundId, "voided on-chain");
         }
 
+        // The guard refused a submission the contract would have rejected.
+        // Logged even though nothing was submitted (so `acted` stays false).
+        const refusal = tick.close?.guardSkip ?? tick.void?.guardSkip;
+        if (refusal) {
+          log(
+            `[round ${roundId}] settlement_skipped_contract ${refusal.action}: ` +
+              `${refusal.reason} — ${refusal.detail}`,
+          );
+        }
+
         queue.complete(roundId, {
           lastStatus: tick.finalStatus,
           retryCount: 0,

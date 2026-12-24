@@ -523,6 +523,14 @@ export async function voidIfStale(
     return result;
   }
 
+  if (stepAlreadyDone(deps, rid, "void")) {
+    // A lagging replica can still report Open after a confirmed void.
+    log(`void skipped: checkpoint records the round as voided`);
+    result.skipped.push("void already complete (checkpoint)");
+    result.finalStatus = round.status.tag;
+    return result;
+  }
+
   const gate = evaluateVoid(voidGateView(round, rid, now));
   if (!gate.allowed) {
     // Open, but the contract would still reject it — record the typed reason

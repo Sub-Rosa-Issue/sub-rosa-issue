@@ -139,6 +139,7 @@ export {
   type KeeperStatusResponse,
 } from "./status.js";
 export {
+  isDefinitiveContractFailure,
   resumeCheckpoint,
   runWatchLoop,
   type ResumeCheckpointParams,
@@ -193,7 +194,16 @@ export {
   type QueuedWorkSelection,
 } from "./queue-inspect.js";
 export {
+  DEFAULT_LEASE_MS,
+  generateLeaseOwner,
+  KeeperStore,
+  normalizeRoundId,
+  parseLeaseMs,
   readStoreSnapshot,
+  type ClaimLeaseOptions,
+  type ClaimLeaseResult,
+  type LeaseScope,
+  type RoundLease,
   type StoreSnapshot,
   type StoredRoundRecord,
 } from "./store.js";
