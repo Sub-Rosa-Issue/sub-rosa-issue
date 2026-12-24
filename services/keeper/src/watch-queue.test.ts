@@ -167,18 +167,9 @@ describe("Watch Mode Queue / Store Integration", () => {
         return {
           status: { tag: state.status },
           reveal_round: 1n,
-          commit_deadline: 0n,
           reveal_deadline: 1_000_000n,
-          clearing_rule: { tag: "HighestBid" },
-          bidders: state.winner ? [state.winner] : [],
           winner: state.winner,
-          winning_bid: state.winner ? 100n : undefined,
         };
-      },
-      getBiddersPage: async (id: bigint) => {
-        const state = mockRoundStates[id.toString()];
-        const bidders = state?.winner ? [state.winner] : [];
-        return { data: bidders, next_cursor: 0, total: bidders.length };
       },
       settle: async (id: bigint) => {
         if (id === 20n) {
@@ -189,12 +180,7 @@ describe("Watch Mode Queue / Store Integration", () => {
       },
       bidders: async function* () {},
       getSeal: async () => null,
-      getBidState: async () => ({
-        escrow: 100n,
-        revealed_value: 100n,
-        settled: false,
-        valid: true,
-      }),
+      getBidState: async () => ({ revealed_value: null }),
       clear: async () => "GWINNER",
       void: async () => {},
       openReveal: async () => {},
@@ -300,17 +286,8 @@ describe("Watch Mode Queue / Store Integration", () => {
       getRound: async () => ({
         status: { tag: "Cleared" },
         reveal_round: 1n,
-        commit_deadline: 0n,
         reveal_deadline: 1_000_000n,
-        clearing_rule: { tag: "HighestBid" },
-        bidders: ["GWINNER"],
         winner: "GWINNER",
-        winning_bid: 100n,
-      }),
-      getBiddersPage: async () => ({
-        data: ["GWINNER"],
-        next_cursor: 0,
-        total: 1,
       }),
       settle: async () => {
         settleStarted = true;
@@ -318,12 +295,7 @@ describe("Watch Mode Queue / Store Integration", () => {
       },
       bidders: async function* () {},
       getSeal: async () => null,
-      getBidState: async () => ({
-        escrow: 100n,
-        revealed_value: 100n,
-        settled: false,
-        valid: true,
-      }),
+      getBidState: async () => ({ revealed_value: null }),
       clear: async () => "GWINNER",
       void: async () => {},
       openReveal: async () => {},

@@ -35,11 +35,8 @@ import {
   type PartialTimeContext,
   type TimeContext,
 } from "@sub-rosa/time";
-import {
-  CHECKPOINT_SKIP_STEPS,
-  type KeeperStep,
-  type WatchCheckpoint,
-} from "./checkpoint.js";
+
+import type { SettlementGuard } from "./settlement-guard.js";
 
 export type KeeperLogger = (msg: string) => void;
 
@@ -59,10 +56,6 @@ export interface KeeperDeps {
    * re-broadcast — that is what stops a restart from resettling a round.
    */
   checkpoint?: WatchCheckpoint;
-  /** Settlement guard shared by the close/void phases. */
-  settlementGuard?: SettlementGuard;
-  /** Optional progress callback fired as each keeper step starts. */
-  onStep?: (step: KeeperStep) => void;
 }
 
 export interface SkipRecord {
@@ -175,7 +168,6 @@ export async function keepRound(
 
   // ── Phase A: open the reveal window with R's real Drand signature ──────
   if (round.status.tag === "Open") {
-    deps.onStep?.("open-reveal");
     const R = Number(round.reveal_round);
     const available = await waitForRound(deps, R);
     if (!available) {
@@ -222,7 +214,6 @@ export async function keepRound(
 
   // ── Phase B: decrypt every seal and reveal it ─────────────────────────
   if (round.status.tag === "Revealing") {
-    deps.onStep?.("reveal");
     if (stepAlreadyDone(deps, rid, "reveal")) {
       // A previous process already revealed every bid and recorded it. Re-decrypting
       // and re-broadcasting would be pure waste, so trust the cursor.
@@ -340,7 +331,6 @@ export async function closeRound(
 
   // ── Phase C: clear once the reveal window has closed ──────────────────
   if (round.status.tag === "Revealing") {
-    deps.onStep?.("clear");
     if (stepAlreadyDone(deps, rid, "clear")) {
       // The cursor says a previous process cleared this round. Do not re-broadcast
       // clear: the winner is already fixed and the escrow is already committed.
@@ -380,51 +370,27 @@ export async function closeRound(
 
   // ── Phase D: settle a cleared round (real SAC transfers) ──────────────
   if (round.status.tag === "Cleared") {
-    deps.onStep?.("settle");
     if (stepAlreadyDone(deps, rid, "settle")) {
       // This is the whole point of the cursor: a restart after a confirmed
       // settle must not pay the escrow out a second time.
       log(`settle skipped: checkpoint records the round as settled`);
       result.skipped.push("settle already complete (checkpoint)");
     } else {
-      const guard = deps.settlementGuard;
-      let refused = false;
-      if (guard) {
-        // The contract decides the winner and the refund set; we check our local
-        // view of both before paying for a transaction it would reject.
-        const view = await readSettlementView(sdk, rid, clock.nowSeconds());
-        const check = guard.checkSettle(view);
-        if (check.allowed) {
-          guard.markSubmitted(rid);
-        } else {
-          refused = true;
-          result.guardSkip = contractRefusal(check.event);
-          const reason = describeSettlementSkip(check.event);
-          result.skipped.push(`settle refused: ${reason}`);
-          log(`settle refused for round ${rid}: ${reason}`);
-        }
-      }
-
-      if (!refused) {
-        try {
-          await sdk.settle(rid);
-          result.settled = true;
-          guard?.markTerminal(rid, "settled on-chain");
-          log(`settled round ${rid}`);
-          recordStep(deps, rid, "settle");
-        } catch (e) {
-          if (errorMatches(e, ["AlreadySettled", "NotCleared", "WrongStatus"])) {
-            result.skipped.push(`settle skipped: ${errorName(e)}`);
-            guard?.markTerminal(rid, errorName(e));
-            // The contract telling us it is already settled is proof the step landed —
-            // record it so the next restart does not broadcast it again.
-            if (errorMatches(e, ["AlreadySettled"])) {
-              recordStep(deps, rid, "settle");
-            }
-          } else {
-            guard?.markRetryable(rid, errorName(e));
-            throw e;
+      try {
+        await sdk.settle(rid);
+        result.settled = true;
+        log(`settled round ${rid}`);
+        recordStep(deps, rid, "settle");
+      } catch (e) {
+        if (errorMatches(e, ["AlreadySettled", "NotCleared", "WrongStatus"])) {
+          result.skipped.push(`settle skipped: ${errorName(e)}`);
+          // The contract telling us it is already settled is proof the step landed —
+          // record it so the next restart does not broadcast it again.
+          if (errorMatches(e, ["AlreadySettled"])) {
+            recordStep(deps, rid, "settle");
           }
+        } else {
+          throw e;
         }
       }
     }
@@ -495,7 +461,6 @@ export async function voidIfStale(
 
   const round = await sdk.getRound(rid);
   const now = clock.nowSeconds();
-  deps.onStep?.("void");
 
   // ── Cheap gate: only an Open round can ever be voided ──────────────────
   if (round.status.tag !== "Open") {

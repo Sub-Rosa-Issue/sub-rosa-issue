@@ -3,13 +3,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFakeTime } from "@sub-rosa/time";
 
+import * as fs from "node:fs";
 import http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
 import { Readable } from "node:stream";
 
+import { KeeperQueue } from "./queue.js";
 import { createStatusHandler, createStatusServer } from "./status-server.js";
 import type { BuildStatusSource } from "./status.js";
-import type { WatchedRound } from "./store.js";
-import { WatchDiagnosticHistory } from "./watch-diagnostics.js";
+import { KeeperStore, type WatchedRound } from "./store.js";
 
 async function get(
   server: http.Server,
@@ -142,7 +145,7 @@ test("GET / returns service info", async () => {
     const body = res.body as Record<string, unknown>;
     assert.equal(body.service, "sub-rosa-keeper-status");
     assert.ok(Array.isArray(body.endpoints));
-    assert.ok((body.endpoints as string[]).includes("GET /status/rounds/:id/attempts"));
+    assert.ok((body.endpoints as string[]).includes("GET /status/backlog"));
   });
 });
 
@@ -225,6 +228,222 @@ test("GET /status/rounds/:id returns 404 for a non-numeric id (route does not ma
     const res = await get(server, "/status/rounds/not-a-number");
     assert.equal(res.status, 404);
   });
+});
+
+test("GET /status/backlog tracks scoped queue transitions with zero RPC calls", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sub-rosa-backlog-"));
+  const storePath = path.join(tempDir, "keeper-store.json");
+  const contractId = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBB";
+  const network = "Test SDF Network ; September 2015";
+  const unrelatedContract = "CDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDEEEEEE";
+  const unrelatedNetwork = "Public Global Stellar Network ; September 2015";
+  const fakeTime = createFakeTime(1_700_000_000_000);
+  let rpcCalls = 0;
+  let drandCalls = 0;
+
+  const store = new KeeperStore(storePath);
+  const queue = new KeeperQueue(store, { contractId, network });
+  const server = createStatusServer({
+    host: "127.0.0.1",
+    port: 0,
+    contractId,
+    network,
+    reader: {
+      getRound: async () => {
+        rpcCalls += 1;
+        throw new Error("RPC must not be called by the backlog endpoint");
+      },
+      getBidState: async () => {
+        rpcCalls += 1;
+        throw new Error("RPC must not be called by the backlog endpoint");
+      },
+    },
+    drand: {
+      chain: () => ({
+        info: async () => {
+          drandCalls += 1;
+          throw new Error("Drand must not be called by the backlog endpoint");
+        },
+      }),
+    } as never,
+    store,
+    queue,
+    time: fakeTime,
+  });
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+
+  try {
+    const empty = await get(server, "/status/backlog");
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body, {
+      available: true,
+      counts: { queued: 0, inFlight: 0, terminal: 0 },
+      retryBuckets: { "0": 0, "1": 0, "2-3": 0, "4-7": 0, "8+": 0 },
+      collectedAt: fakeTime.clock.toISOString(),
+    });
+
+    // Store membership alone does not put a round on the live queue.
+    store.addRound("15", { contractId, network, lastStatus: "Open", retryCount: 5 });
+    queue.enqueue("10", { contractId, network, lastStatus: "Open" });
+    queue.enqueue("11", { contractId, network, lastStatus: "Open" });
+    // Rounds from another contract or network stay in the fixture store but
+    // must not affect this deployment's backlog counts or retry buckets.
+    store.addRound("12", {
+      lastStatus: "Open",
+      contractId: unrelatedContract,
+      network,
+      queueStatus: "queued",
+      retryCount: 5,
+    });
+    store.addRound("13", {
+      lastStatus: "Open",
+      contractId,
+      network: unrelatedNetwork,
+      queueStatus: "in-flight",
+      retryCount: 9,
+    });
+
+    let res = await get(server, "/status/backlog");
+    assert.equal(res.status, 200);
+    assert.deepEqual((res.body as Record<string, unknown>).counts, {
+      queued: 2,
+      inFlight: 0,
+      terminal: 0,
+    });
+    assert.deepEqual((res.body as Record<string, unknown>).retryBuckets, {
+      "0": 2,
+      "1": 0,
+      "2-3": 0,
+      "4-7": 0,
+      "8+": 0,
+    });
+
+    assert.equal(queue.claim()?.roundId, "10");
+    res = await get(server, "/status/backlog");
+    assert.equal(res.status, 200);
+    assert.deepEqual((res.body as Record<string, unknown>).counts, {
+      queued: 1,
+      inFlight: 1,
+      terminal: 0,
+    });
+    assert.deepEqual((res.body as Record<string, unknown>).retryBuckets, {
+      "0": 2,
+      "1": 0,
+      "2-3": 0,
+      "4-7": 0,
+      "8+": 0,
+    });
+
+    // Release with a retry failure moves the round back to queued and bucket 1.
+    queue.release("10", { retryCount: 1 });
+    assert.equal(queue.claim()?.roundId, "11");
+    queue.release("11", { retryCount: 2 });
+    res = await get(server, "/status/backlog");
+    assert.equal(res.status, 200);
+    assert.deepEqual((res.body as Record<string, unknown>).counts, {
+      queued: 2,
+      inFlight: 0,
+      terminal: 0,
+    });
+    assert.deepEqual((res.body as Record<string, unknown>).retryBuckets, {
+      "0": 0,
+      "1": 1,
+      "2-3": 1,
+      "4-7": 0,
+      "8+": 0,
+    });
+
+    assert.equal(queue.claim()?.roundId, "10");
+    queue.release("10", { retryCount: 4 });
+    assert.equal(queue.claim()?.roundId, "11");
+    queue.release("11", { retryCount: 8 });
+    res = await get(server, "/status/backlog");
+    assert.equal(res.status, 200);
+    assert.deepEqual((res.body as Record<string, unknown>).retryBuckets, {
+      "0": 0,
+      "1": 0,
+      "2-3": 0,
+      "4-7": 1,
+      "8+": 1,
+    });
+
+    queue.enqueue("14", { contractId, network, lastStatus: "Open" });
+    assert.equal(queue.claim()?.roundId, "10");
+    queue.complete("10", { lastStatus: "Settled" });
+    assert.equal(queue.claim()?.roundId, "11");
+    queue.complete("11", { lastStatus: "Voided" });
+    res = await get(server, "/status/backlog");
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, {
+      available: true,
+      counts: { queued: 1, inFlight: 0, terminal: 2 },
+      retryBuckets: { "0": 1, "1": 0, "2-3": 0, "4-7": 0, "8+": 0 },
+      collectedAt: fakeTime.clock.toISOString(),
+    });
+
+    const serialized = JSON.stringify(res.body);
+    assert.doesNotMatch(serialized, /roundId|wallet|contractId|network/i);
+    for (const identifier of [
+      contractId,
+      unrelatedContract,
+      network,
+      unrelatedNetwork,
+      "\"10\"",
+      "\"11\"",
+      "\"12\"",
+      "\"13\"",
+      "\"14\"",
+    ]) {
+      assert.equal(serialized.includes(identifier), false, `response leaked ${identifier}`);
+    }
+    assert.equal(rpcCalls, 0, "backlog must not fetch ledger data");
+    assert.equal(drandCalls, 0, "backlog must not fetch Drand data");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("GET /status/backlog reports unavailable state without leaking raw errors", async () => {
+  const secretDetail = "secret-token /var/lib/keeper-store.json wallet GABCDEF123456789 round 999";
+  let rpcCalls = 0;
+  const server = createStatusServer({
+    host: "127.0.0.1",
+    port: 0,
+    contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBB",
+    network: "Test SDF Network ; September 2015",
+    reader: {
+      getRound: async () => {
+        rpcCalls += 1;
+        throw new Error("RPC must not be called");
+      },
+      getBidState: async () => {
+        rpcCalls += 1;
+        throw new Error("RPC must not be called");
+      },
+    },
+    drand: {
+      chain: () => ({ info: async () => ({ genesis_time: 1000, period: 3 }) }),
+    } as never,
+    storeRounds: () => {
+      throw new Error(secretDetail);
+    },
+  });
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+
+  try {
+    const res = await get(server, "/status/backlog");
+    assert.equal(res.status, 503);
+    assert.deepEqual(res.body, {
+      available: false,
+      error: "queue backlog unavailable",
+    });
+    const serialized = JSON.stringify(res.body);
+    assert.doesNotMatch(serialized, /secret-token|keeper-store|GABCDEF|999/);
+    assert.equal(rpcCalls, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test("GET /healthz returns healthy when upstream answers", async () => {
@@ -385,62 +604,4 @@ test("rejects non-GET methods with 405 and Allow: GET at the server boundary", a
       assert.deepEqual(body.allow, ["GET"]);
     }
   });
-});
-
-test("GET /status/rounds/:id/attempts returns a bounded newest-first read-only view", async () => {
-  const fakeTime = createFakeTime(1_700_000_000_000);
-  const diagnostics = new WatchDiagnosticHistory({
-    capacity: 5,
-    maxPageSize: 2,
-    clock: fakeTime.clock,
-  });
-  diagnostics.record({
-    roundId: 1n,
-    step: "settle",
-    durationMs: 10,
-    outcome: "retryable_failure",
-    error: "secret raw RPC error",
-    transaction: "signed-transaction-bytes",
-  } as never);
-  fakeTime.clock.advance(1000);
-  diagnostics.record({ roundId: 1n, step: "settle", durationMs: 20, outcome: "success" });
-  fakeTime.clock.advance(1000);
-  diagnostics.record({ roundId: 1n, step: "settle", durationMs: 30, outcome: "success" });
-
-  const res = await invokeHandler(
-    makeSource({ diagnostics }),
-    "/status/rounds/1/attempts?limit=99",
-  );
-  assert.equal(res.status, 200);
-  const body = res.body as Record<string, unknown>;
-  assert.equal(body.roundId, "1");
-  assert.equal(body.total, 3);
-  assert.equal(body.maxPageSize, 2);
-  assert.equal(body.limit, 2);
-  const attempts = body.attempts as Array<Record<string, unknown>>;
-  assert.equal(attempts.length, 2);
-  assert.deepEqual(attempts.map((a) => a.durationMs), [30, 20]);
-  assert.deepEqual(attempts.map((a) => a.outcome), ["success", "success"]);
-  assert.deepEqual(
-    Object.keys(attempts[0]).sort(),
-    ["durationMs", "outcome", "roundId", "step", "timestamp"],
-  );
-  const serialized = JSON.stringify(res.body);
-  assert.doesNotMatch(serialized, /secret raw RPC error|signed-transaction-bytes/);
-});
-
-test("GET /status/rounds/:id/attempts returns an empty page when diagnostics are unavailable", async () => {
-  const res = await invokeHandler(makeSource(), "/status/rounds/1/attempts");
-  assert.equal(res.status, 200);
-  const body = res.body as Record<string, unknown>;
-  assert.equal(body.roundId, "1");
-  assert.deepEqual(body.attempts, []);
-  assert.equal(body.total, 0);
-});
-
-test("GET /status/rounds/:id/attempts rejects invalid limits and round ids", async () => {
-  const badLimit = await invokeHandler(makeSource(), "/status/rounds/1/attempts?limit=0");
-  assert.equal(badLimit.status, 400);
-  const badRound = await invokeHandler(makeSource(), "/status/rounds/0/attempts");
-  assert.equal(badRound.status, 400);
 });

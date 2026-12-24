@@ -2,20 +2,123 @@ import { normalizeError } from "@sub-rosa/logging/errors";
 // Copyright (c) 2026 Sub Rosa contributors
 import { createLogger } from '@sub-rosa/logging';
 const diagnostics = createLogger("services.keeper.src.queue");
+import { systemClock } from "@sub-rosa/time";
 import {
   KeeperStore,
   normalizeRoundId,
   compareRoundIds,
-  parseLeaseMs,
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
+import { runReconcileCli } from "./reconcile.js";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
 
 export interface KeeperQueueOptions {
   contractId?: string;
   network?: string;
+}
+
+/** Fixed retry-count buckets reported for active (queued + in-flight) rounds. */
+export type QueueRetryBucket = "0" | "1" | "2-3" | "4-7" | "8+";
+
+export const QUEUE_RETRY_BUCKETS: readonly QueueRetryBucket[] = [
+  "0",
+  "1",
+  "2-3",
+  "4-7",
+  "8+",
+];
+
+export interface QueueBacklogCounts {
+  queued: number;
+  inFlight: number;
+  terminal: number;
+}
+
+export type QueueRetryBuckets = Record<QueueRetryBucket, number>;
+
+export interface QueueBacklogSummary {
+  counts: QueueBacklogCounts;
+  retryBuckets: QueueRetryBuckets;
+  collectedAt: string;
+}
+
+export interface BuildQueueBacklogSummaryArgs {
+  rounds: WatchedRound[];
+  contractId?: string;
+  network?: string;
+  collectedAt: string;
+  /** Live queue membership; when omitted, persisted queueStatus is used. */
+  isQueued?: (roundId: string) => boolean;
+  isInFlight?: (roundId: string) => boolean;
+}
+
+function inBacklogScope(
+  round: WatchedRound,
+  contractId?: string,
+  network?: string,
+): boolean {
+  if (contractId && round.contractId && round.contractId !== contractId) return false;
+  if (network && round.network && round.network !== network) return false;
+  return true;
+}
+
+function isTerminalRound(round: WatchedRound): boolean {
+  return (
+    round.lastStatus === "Settled" ||
+    round.lastStatus === "Voided" ||
+    round.queueStatus === "terminal"
+  );
+}
+
+function retryBucket(retryCount: number | undefined): QueueRetryBucket {
+  const count =
+    typeof retryCount === "number" && Number.isFinite(retryCount)
+      ? Math.max(0, Math.floor(retryCount))
+      : 0;
+  if (count === 0) return "0";
+  if (count === 1) return "1";
+  if (count <= 3) return "2-3";
+  if (count <= 7) return "4-7";
+  return "8+";
+}
+
+/**
+ * Build an aggregate backlog snapshot for one contract/network scope. Every
+ * in-scope round is counted exactly once: terminal, in-flight, or queued.
+ * Retry buckets cover active (queued + in-flight) rounds only.
+ */
+export function buildQueueBacklogSummary(
+  args: BuildQueueBacklogSummaryArgs,
+): QueueBacklogSummary {
+  const counts: QueueBacklogCounts = { queued: 0, inFlight: 0, terminal: 0 };
+  const retryBuckets = Object.fromEntries(
+    QUEUE_RETRY_BUCKETS.map((bucket) => [bucket, 0]),
+  ) as QueueRetryBuckets;
+
+  for (const round of args.rounds) {
+    if (!inBacklogScope(round, args.contractId, args.network)) continue;
+
+    if (isTerminalRound(round)) {
+      counts.terminal += 1;
+      continue;
+    }
+
+    const inFlight = args.isInFlight
+      ? args.isInFlight(round.roundId)
+      : round.queueStatus === "in-flight";
+    // A watched round may not yet have entered the live queue.
+    if (!inFlight && args.isQueued && !args.isQueued(round.roundId)) continue;
+    if (inFlight) {
+      counts.inFlight += 1;
+    } else {
+      counts.queued += 1;
+    }
+    retryBuckets[retryBucket(round.retryCount)] += 1;
+  }
+
+  return { counts, retryBuckets, collectedAt: args.collectedAt };
 }
 
 /**
@@ -142,6 +245,26 @@ export class KeeperQueue {
   public inFlightCount(): number {
     return this.inFlightRoundIds.size;
   }
+
+  /**
+   * Read-only aggregate backlog snapshot scoped to the configured contract
+   * and network. Reads queue membership and store state only; it never
+   * mutates rounds or leases and never contacts the ledger.
+   */
+  public getBacklogSummary(options: {
+    contractId?: string;
+    network?: string;
+    collectedAt?: string;
+  } = {}): QueueBacklogSummary {
+    return buildQueueBacklogSummary({
+      rounds: this.store.listRounds(),
+      contractId: options.contractId ?? this.options.contractId,
+      network: options.network ?? this.options.network,
+      collectedAt: options.collectedAt ?? systemClock.toISOString(),
+      isQueued: (roundId) => this.isQueued(roundId),
+      isInFlight: (roundId) => this.isInFlight(roundId),
+    });
+  }
 }
 
 function usage() {
@@ -154,6 +277,7 @@ Commands:
   remove <roundId>   Remove a round from the queue
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
+  reconcile          Compare the queue with the checkpoint, read-only (never writes)
 `);
   process.exit(1);
 }
@@ -165,6 +289,16 @@ function main() {
   }
 
   const cmd = args[0];
+  if (cmd === "reconcile") {
+    // Dispatched before the store is built: KeeperStore moves a corrupted file
+    // aside when it loads, and this command must never change a file.
+    process.exitCode = runReconcileCli(args.slice(1), {
+      env: process.env,
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+    return;
+  }
   const store = new KeeperStore();
   const contractId = process.env.ROUND_CONTRACT_ID;
   const network = process.env.NETWORK_PASSPHRASE;
