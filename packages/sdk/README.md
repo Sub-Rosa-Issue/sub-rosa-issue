@@ -18,6 +18,62 @@ The [cursor format](../../contracts/round/ERRORS.md#bidder-cursor-encoding-v1)
 is versioned and replaces the old numeric-offset ABI, so this SDK requires a
 contract deployed with the matching generated bindings.
 
+## Explaining a conservation report
+
+`evaluateEscrowConservation` says whether a round's escrow balances. When it
+does not, `describeEscrowConservation` explains it for an operator: by how many
+units, in which operation, and whether the answer can be trusted.
+
+```ts
+import { describeEscrowConservation, renderEscrowConservationText } from "@sub-rosa/sdk";
+
+const view = describeEscrowConservation(report, { phase: "settle" });
+process.stdout.write(`${renderEscrowConservationText(view)}\n`);
+JSON.stringify(view); // exact: every amount is a string of integer units
+```
+
+```
+settle: VERIFIED MISMATCH (4 bidders)
+  held 1000.0000001 USDC, moves 1000.0000000 = refunds 600.0000000 + winner 400.0000000 (payout 300.0000000)
+  unaccounted +0.0000001 USDC (+1 unit): stays locked
+  issues:
+    [imbalance] escrow_stranded x1
+
+void: INCOMPLETE EVIDENCE (3 bidders)
+  held 90.0000000 USDC, moves 60.0000000 = refunds 60.0000000 + winner 0.0000000 (payout 0.0000000)
+  unaccounted +30.0000000 USDC (+300000000 units), unverified
+  issues:
+    [evidence] bid_state_missing x1 (GBBBB)
+    [evidence] cursor_stalled x1
+    [imbalance] escrow_stranded x1
+```
+
+Run it yourself with `pnpm --filter @sub-rosa/sdk run example:conservation`.
+
+- **Verdict.** `balanced`; `verified_mismatch` (the evidence is complete and the
+  books do not balance); or `incomplete_evidence`, when the walk of the bidder
+  index cannot be trusted. Evidence problems are `page_total_drift`,
+  `duplicate_bidder`, `page_count_mismatch`, `cursor_stalled`,
+  `bid_state_missing`, `index_mismatch`, `winner_not_indexed` and
+  `escrow_locked`, and any code this SDK does not know. In that case the figures
+  are what the walk saw, so they are marked `unverified`, never reported as an
+  imbalance. `bidder_already_settled`, `round_wrong_status` and `no_winner` are
+  verified problems: the walk was complete and the round is not in a state the
+  operation accepts. A verified mismatch can therefore show a difference of zero
+  when the round is only blocked.
+- **Signed differences.** `differences.unaccounted` is `escrowHeld - moved`:
+  positive means escrow would stay locked, negative means more would move than
+  is held. `differences.winnerSurplus` is `winnerEscrow - payable`; negative means
+  the winner's escrow cannot cover the payout.
+- **Exact units.** All arithmetic is bigint. Amounts are `{ units, usdc }`
+  strings, so `BigInt(view.amounts.escrowHeld.units)` recovers the exact value
+  and a one-unit difference survives any size of escrow. `decimals` defaults to
+  7, the decimal places of USDC on Stellar.
+- **Issues** are grouped by code with a count, the distinct bidders and the first
+  message; evidence first, then state, then imbalance.
+- The report you pass in is never modified, and the view shares nothing with it.
+  For a `SubRosaEscrowConservationError`, pass `error.report` and `error.phase`.
+
 ## Network configuration
 
 Configure the RPC URL, network passphrase, and contract ID from the same deployment:
@@ -103,6 +159,32 @@ pnpm mainnet:verify                                                 # settlement
 `--fixture` replays a recorded deployment through the same comparison with no
 mainnet RPC, so CI can prove each mismatch field fails and a matching recording
 passes.
+
+### Comparing two rehearsal runs
+
+`--compare` answers "which checks improved or regressed between two saved runs?" It evaluates both fixtures with the *current* readiness rules, matches checks by their stable `id`, and prints a report. It is fully offline: no RPC, no transaction, no signing key.
+
+```bash
+pnpm mainnet:ready -- --compare before.json after.json                       # text report
+pnpm mainnet:ready -- --compare before.json after.json --json                # JSON report
+pnpm mainnet:ready -- --compare before.json after.json --fail-on-regression  # exit 1 if worse
+```
+
+Each check lands in one bucket: **new blockers** (now blocking, was not), **resolutions** (severity went down), **new warnings** (now warning, previously passing), **missing evidence** (a check that ran before is absent, or a deployment field can no longer be read). Checks that exist only in the later run and pass are listed as informational. The later run is a **regression** when it has any new blocker, new warning or missing evidence. Output is sorted by check id, so reordering a fixture changes nothing and the report is identical on every machine.
+
+Exit codes: `0` normally, `1` with `--fail-on-regression` when the later run is a regression, `2` when an input cannot be used (for example a fixture missing `tokenContract`, or `--compare` without two paths). Without `--compare`, `mainnet:ready` behaves exactly as before.
+
+Try it with the recorded fixtures in `packages/sdk/fixtures/readiness-compare/`:
+
+```text
+$ pnpm mainnet:ready -- --compare packages/sdk/fixtures/readiness-compare/baseline.json packages/sdk/fixtures/readiness-compare/regressed.json
+New blockers (2)
+  - settled-round [pass -> block]: status Committed != Settled
+  - wasm-hash [pass -> block]: Artifact wasm hash disagrees with the committed manifest: manifest 3539…30c7, deployment 0000…0000
+Resolutions (0)
+Missing evidence (0)
+Unchanged checks: 8
+Result: REGRESSION
 
 ## Estimating a round's simulation cost
 
