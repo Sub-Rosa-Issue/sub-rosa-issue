@@ -4,9 +4,20 @@ import { createLogger } from '@sub-rosa/logging';
 const diagnostics = createLogger("services.keeper.src.queue");
 import { systemClock } from "@sub-rosa/time";
 import {
+  DEFAULT_CHECKPOINT_PATH,
+  readCheckpointFile,
+} from "./checkpoint.js";
+import {
+  buildKeeperProgressReport,
+  type KeeperProgressReportEntry,
+} from "./status.js";
+import {
+  DEFAULT_STORE_PATH,
   KeeperStore,
   normalizeRoundId,
   compareRoundIds,
+  parseLeaseMs,
+  readStoredRounds,
   type RoundIdInput,
   type WatchedRound,
 } from "./store.js";
@@ -274,12 +285,87 @@ Usage: npm run queue <command> [args]
 Commands:
   add <roundId>      Add a round to the watched queue
   list               List all watched rounds and their status
+  progress [--store <path>] [--checkpoint <path>] [--json]
+                     Report elapsed progress without changing watcher state
   remove <roundId>   Remove a round from the queue
   claim <roundId>    Take the exclusive lease on a round (owner: KEEPER_OWNER)
   release <roundId>  Give back a lease this owner holds on a round
   reconcile          Compare the queue with the checkpoint, read-only (never writes)
 `);
   process.exit(1);
+}
+
+function formatProgressReport(entries: KeeperProgressReportEntry[]): string {
+  if (entries.length === 0) return "No watched rounds.";
+  return entries
+    .map((entry) => {
+      const elapsed =
+        entry.elapsedSeconds === null ? "unknown" : `${entry.elapsedSeconds}s`;
+      return [
+        `Round ${entry.roundId}: ${entry.classification}`,
+        `  phase: ${entry.phase ?? "unknown"}; status: ${entry.status}`,
+        `  elapsed: ${elapsed}; retries: ${entry.retryCount}`,
+      ].join("\n");
+    })
+    .join("\n");
+}
+
+export const PROGRESS_USAGE = `Usage: npm run queue progress [--store <path>] [--checkpoint <path>] [--json]
+
+Report elapsed progress without changing the queue, checkpoint or leases.
+Paths default to KEEPER_STORE_PATH / KEEPER_CHECKPOINT_PATH, then
+${DEFAULT_STORE_PATH} / ${DEFAULT_CHECKPOINT_PATH}.
+`;
+
+export interface ProgressCliIo {
+  env: NodeJS.ProcessEnv;
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+}
+
+/** Run the read-only progress command and return its exit code. */
+export function runProgressCli(
+  args: readonly string[],
+  io: ProgressCliIo = {
+    env: process.env,
+    stdout: (text) => process.stdout.write(text),
+    stderr: (text) => process.stderr.write(text),
+  },
+): number {
+  let storePath: string | undefined;
+  let checkpointPath: string | undefined;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--store" || arg === "--checkpoint") {
+      const value = args[i + 1];
+      if (value === undefined || value === "" || value.startsWith("--")) {
+        io.stderr(`Error: ${arg} needs a path\n${PROGRESS_USAGE}`);
+        return 64;
+      }
+      if (arg === "--store") storePath = value;
+      else checkpointPath = value;
+      i += 1;
+    } else {
+      io.stderr(`Error: unknown argument ${JSON.stringify(arg)}\n${PROGRESS_USAGE}`);
+      return 64;
+    }
+  }
+  const rounds = readStoredRounds(
+    storePath || io.env.KEEPER_STORE_PATH || DEFAULT_STORE_PATH,
+  );
+  const checkpoint = readCheckpointFile(
+    checkpointPath || io.env.KEEPER_CHECKPOINT_PATH || DEFAULT_CHECKPOINT_PATH,
+  );
+  const report = buildKeeperProgressReport(rounds, checkpoint, systemClock);
+  io.stdout(
+    `${
+      json ? JSON.stringify(report, null, 2) : formatProgressReport(report)
+    }\n`,
+  );
+  return 0;
 }
 
 function main() {
@@ -299,6 +385,11 @@ function main() {
     });
     return;
   }
+  if (cmd === "progress") {
+    // Read-only: never construct KeeperStore, which renames a corrupt file.
+    process.exitCode = runProgressCli(args.slice(1));
+    return;
+  }
   const store = new KeeperStore();
   const contractId = process.env.ROUND_CONTRACT_ID;
   const network = process.env.NETWORK_PASSPHRASE;
@@ -311,8 +402,6 @@ function main() {
       usage();
     }
     const roundId = normalizeRoundId(rawRoundId);
-    const contractId = process.env.ROUND_CONTRACT_ID;
-    const network = process.env.NETWORK_PASSPHRASE;
     const queue = new KeeperQueue(store, { contractId, network });
     queue.enqueue(roundId, { contractId, network });
     diagnostics.info("added-round", `Added round ${roundId} to the queue.`);

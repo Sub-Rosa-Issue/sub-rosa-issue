@@ -432,6 +432,18 @@ describe("unreadable input is not a report", () => {
 
     assert.equal(result.summary.discrepancies, false);
   });
+
+  test("a missing checkpoint is treated as an empty checkpoint without creating it", () => {
+    writeStore({ "1": storeRound("1", "Open") });
+    const before = snapshot();
+
+    const result = report();
+
+    assert.deepEqual(ids(result.missingCounterparts), ["1"]);
+    assert.deepEqual(result.missingCounterparts[0].reasons, ["missing-checkpoint"]);
+    assert.equal(result.summary.discrepancies, true);
+    assert.equal(snapshot(), before, "the missing checkpoint must not be created");
+  });
 });
 
 describe("text output", () => {
@@ -498,7 +510,7 @@ describe("command line", () => {
     assert.equal(snapshot(), before);
   });
 
-  test("a missing file is not created and no other file appears", () => {
+  test("a missing store file is not created and no other file appears", () => {
     writeCheckpoint({});
     const before = snapshot();
 
@@ -506,6 +518,47 @@ describe("command line", () => {
 
     assert.equal(result.status, RECONCILE_EXIT.unreadable);
     assert.match(result.stderr, /store: file-missing/);
+    assert.equal(snapshot(), before);
+  });
+
+  test("a missing checkpoint succeeds with a report and creates nothing", () => {
+    writeStore({ "1": storeRound("1", "Open") });
+    const before = snapshot();
+    const missingCheckpoint = join(dir, "absent-checkpoint.json");
+
+    const result = runCli([
+      "--store",
+      storePath,
+      "--checkpoint",
+      missingCheckpoint,
+      "--json",
+    ]);
+
+    assert.equal(result.status, RECONCILE_EXIT.discrepancies, result.stderr);
+    assert.equal(result.stderr, "");
+    const parsed = JSON.parse(result.stdout) as ReconcileReport;
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(
+      parsed.missingCounterparts.map((e) => [e.roundId, e.reasons[0]]),
+      [["1", "missing-checkpoint"]],
+    );
+    assert.equal(snapshot(), before);
+  });
+
+  test("a missing checkpoint with an empty queue exits cleanly", () => {
+    writeStore({});
+    const before = snapshot();
+    const missingCheckpoint = join(dir, "absent-checkpoint.json");
+
+    const result = runCli([
+      "--store",
+      storePath,
+      "--checkpoint",
+      missingCheckpoint,
+    ]);
+
+    assert.equal(result.status, RECONCILE_EXIT.clean, result.stderr);
+    assert.equal(result.stderr, "");
     assert.equal(snapshot(), before);
   });
 

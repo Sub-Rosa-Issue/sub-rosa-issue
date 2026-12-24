@@ -66,6 +66,7 @@ const EXPECTED_EXPORTS = [
   "assertNoUrlCredentials",
   "assertReadinessForExecute",
   "assertSealedBid",
+  "buildReceiptTimeline",
   "classifyRoundStatus",
   "contractErrorCode",
   "createOzChannelsSubmitter",

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { verifyReceipt, parseReceipt, serializeReceipt } from "@sub-rosa/sdk";
 import { MAX_RECEIPT_INPUT_BYTES } from "./input-limit.js";
@@ -237,6 +237,46 @@ test("CLI: existing receipt verification without the new flag still passes", () 
   const receiptPath = resolve(DIR, "fixtures", "golden.json");
   const stdout = execSync(`node --import tsx ${resolve(DIR, "index.ts")} verify ${receiptPath}`, { encoding: "utf8" });
   assert.match(stdout, /Verification: PASS/);
+});
+
+test("CLI: timeline supports text and JSON for verified receipts", () => {
+  const receiptPath = resolve(DIR, "fixtures", "golden.json");
+  const cliPath = resolve(DIR, "index.ts");
+  const text = spawnSync(
+    process.execPath,
+    ["--import", "tsx", cliPath, "timeline", receiptPath],
+    { encoding: "utf8" },
+  );
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /Round 1 \(Settled\)/);
+  assert.match(text.stdout, /Events: \d+/);
+  assert.match(text.stdout, /Ledger span: \d+-\d+/);
+
+  const json = spawnSync(
+    process.execPath,
+    ["--import", "tsx", cliPath, "timeline", receiptPath, "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(json.status, 0, json.stderr);
+  const timeline = JSON.parse(json.stdout) as {
+    eventCount: number;
+    phases: Array<{ phase: string; ledgers: Array<{ events: string[] }> }>;
+  };
+  assert.ok(timeline.eventCount > 0);
+  const serializedTimeline = JSON.stringify(timeline);
+  assert.doesNotMatch(serializedTimeline, /nonce|ciphertext|auditorBlob|revealedValue|commitment/i);
+});
+
+test("CLI: rejected receipt evidence emits no timeline output", () => {
+  const receiptPath = resolve(DIR, "fixtures", "tampered-events.json");
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", resolve(DIR, "index.ts"), "timeline", receiptPath, "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /refusing to emit timeline/);
 });
 
 test("CLI: --verify-artifact-checksum with matching checksum passes", () => {

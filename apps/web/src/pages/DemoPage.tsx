@@ -16,7 +16,12 @@ import { SettlementRail } from "../components/SettlementRail";
 import { LiveSettlementCard } from "../components/dashboard/LiveSettlementCard";
 import type { UseCase, UseCaseId } from "../config/useCases";
 import { USE_CASES } from "../config/useCases";
-import { DEMO_TRACE } from "../demo/trace";
+import {
+  copyShareablePhaseUrl,
+  DEMO_TRACE,
+  type LifecyclePhase,
+} from "../demo/trace";
+import { useDemoPhaseNavigation } from "../demo/useDemoPhaseNavigation";
 import { transactionStatusAnnouncement } from "../lib/transaction-status";
 import { motionEnabled } from "../lib/reduced-motion";
 import {
@@ -827,7 +832,17 @@ function ComparisonMini({ useCase, committed }: { useCase: UseCase; committed: b
   );
 }
 
-function EvidencePanel({ errorCode }: { errorCode?: string }) {
+function EvidencePanel({
+  errorCode,
+  phase,
+  onSelectPhase,
+}: {
+  errorCode?: string;
+  phase: LifecyclePhase | null;
+  onSelectPhase: (phase: LifecyclePhase) => void;
+}) {
+  const [copyFeedback, setCopyFeedback] = useState("");
+
   if (errorCode) {
     return (
       <div className="evidence-stack">
@@ -841,12 +856,51 @@ function EvidencePanel({ errorCode }: { errorCode?: string }) {
     );
   }
 
+  const copyPhaseLink = async () => {
+    const copied = await copyShareablePhaseUrl(
+      window.location.href,
+      phase ?? DEMO_TRACE.lifecycle[0]!.phase,
+      navigator.clipboard,
+    );
+    setCopyFeedback(
+      copied
+        ? "Phase link copied."
+        : "Could not copy the phase link. Check clipboard permissions and try again.",
+    );
+  };
+
   return (
     <div className="evidence-stack">
       <p className="evidence-intro">
         Recorded testnet proof from <code>pnpm agents:e2e</code>. Scroll for lifecycle, attack
         demo, agents, and auditor tools.
       </p>
+      <section className="demo-phase-timeline" aria-label="Recorded lifecycle phases">
+        <header className="panel-head">
+          <p className="eyebrow">Shareable walkthrough</p>
+          <h2>Choose a recorded phase</h2>
+        </header>
+        <ol>
+          {DEMO_TRACE.lifecycle.map((entry) => (
+            <li
+              key={entry.phase}
+              aria-current={entry.phase === phase ? "step" : undefined}
+            >
+              <button
+                type="button"
+                onClick={() => onSelectPhase(entry.phase)}
+              >
+                {entry.label}
+              </button>
+              <p>{entry.detail}</p>
+            </li>
+          ))}
+        </ol>
+        <button type="button" className="ghost-action" onClick={() => void copyPhaseLink()}>
+          Copy phase link
+        </button>
+        <p role="status" aria-live="polite">{copyFeedback}</p>
+      </section>
       <MainnetProofCard />
       <LifecycleView status={DEMO_TRACE.meta.roundStatus as RoundStatus} />
       <AttackDemo />
@@ -874,6 +928,10 @@ export function DemoPage({
   const [confettiTick, setConfettiTick] = useState(0);
   const session = useRoundSession(active);
   const traceHealth = useTraceHealth();
+  const phaseNavigation = useDemoPhaseNavigation(DEMO_TRACE, traceHealth.ok);
+  useEffect(() => {
+    if (phaseNavigation.fromUrl) setMode("evidence");
+  }, [phaseNavigation.fromUrl, phaseNavigation.phase]);
   const sidebarDrand =
     mode === "evidence"
       ? { mode: "proof" as const, targetRound: DEMO_TRACE.meta.revealRound }
@@ -954,7 +1012,14 @@ export function DemoPage({
                   traceHealthy={traceHealth.ok}
                 />
               ) : (
-                <EvidencePanel errorCode={traceHealth.ok ? undefined : traceHealth.errorCode} />
+                <EvidencePanel
+                  errorCode={traceHealth.ok ? undefined : traceHealth.errorCode}
+                  phase={phaseNavigation.phase}
+                  onSelectPhase={(phase) => {
+                    phaseNavigation.selectPhase(phase);
+                    setMode("evidence");
+                  }}
+                />
               )}
             </motion.section>
           </AnimatePresence>

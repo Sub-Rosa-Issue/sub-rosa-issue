@@ -20,8 +20,9 @@ import {
   ROUND_EVENT_PHASE_BY_NAME,
   ROUND_EVENT_PHASE_RANK,
   type RoundEventName,
+  type RoundEventPhase,
 } from "@sub-rosa/round-bindings/event-snapshot";
-import type { VerificationIssue } from "./verify.js";
+import type { VerificationIssue, VerificationResult } from "./verify.js";
 
 /** Reusable event-log issue type. */
 export type ReceiptEventIssue = VerificationIssue;
@@ -66,6 +67,86 @@ export interface ReceiptEventsVerifyOptions {
 export interface ReceiptEventsVerifyResult {
   valid: boolean;
   issues: ReceiptEventIssue[];
+}
+
+export interface ReceiptTimelineLedgerGroup {
+  ledger: number;
+  eventCount: number;
+  events: RoundEventName[];
+}
+
+export interface ReceiptTimelinePhaseGroup {
+  phase: RoundEventPhase;
+  eventCount: number;
+  ledgerSpan: { first: number; last: number } | null;
+  ledgers: ReceiptTimelineLedgerGroup[];
+}
+
+/** Public-only event projection; deliberately contains no event payloads. */
+export interface ReceiptTimeline {
+  roundId: string;
+  status: string;
+  eventCount: number;
+  ledgerSpan: { first: number; last: number } | null;
+  phases: ReceiptTimelinePhaseGroup[];
+}
+
+/**
+ * Project a successfully verified receipt into a public event timeline.
+ * The projection includes only event names, phases, counts, and ledger numbers.
+ */
+export function buildReceiptTimeline(
+  receipt: RoundReceipt,
+  verification: Pick<VerificationResult, "valid">,
+): ReceiptTimeline | null {
+  if (!verification.valid) return null;
+
+  const phases = new Map<
+    RoundEventPhase,
+    Map<number, RoundEventName[]>
+  >();
+  for (const event of receipt.events) {
+    let ledgers = phases.get(event.phase);
+    if (!ledgers) {
+      ledgers = new Map();
+      phases.set(event.phase, ledgers);
+    }
+    const names = ledgers.get(event.ledger) ?? [];
+    names.push(event.name);
+    ledgers.set(event.ledger, names);
+  }
+
+  const phaseGroups: ReceiptTimelinePhaseGroup[] = [...phases].map(
+    ([phase, ledgers]) => {
+      const ledgerGroups = [...ledgers].map(([ledger, events]) => ({
+        ledger,
+        eventCount: events.length,
+        events,
+      }));
+      const ledgerNumbers = ledgerGroups.map((group) => group.ledger);
+      return {
+        phase,
+        eventCount: ledgerGroups.reduce((count, group) => count + group.eventCount, 0),
+        ledgerSpan: {
+          first: Math.min(...ledgerNumbers),
+          last: Math.max(...ledgerNumbers),
+        },
+        ledgers: ledgerGroups,
+      };
+    },
+  );
+  const ledgerNumbers = receipt.events.map((event) => event.ledger);
+
+  return {
+    roundId: receipt.roundId,
+    status: receipt.status,
+    eventCount: receipt.events.length,
+    ledgerSpan: {
+      first: Math.min(...ledgerNumbers),
+      last: Math.max(...ledgerNumbers),
+    },
+    phases: phaseGroups,
+  };
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────

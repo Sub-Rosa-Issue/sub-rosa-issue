@@ -19,6 +19,7 @@ pnpm --filter @sub-rosa/keeper run watch
 | `npm run serve` | Watch mode **plus** the status HTTP API in one process |
 | `npm run queue add N` | Add a round to the persisted watch queue |
 | `npm run queue list` | List tracked rounds and their latest status |
+| `npm run queue progress [--store <path>] [--checkpoint <path>] [--json]` | Read-only elapsed-progress report, oldest progress first |
 | `npm run queue remove N` | Remove a round from the queue |
 | `npm run queue claim N` | Take the exclusive lease on a round |
 | `npm run queue release N` | Give back a lease this owner holds |
@@ -264,6 +265,9 @@ npm run queue add 42
 # List all watched rounds, their statuses, retry metrics, and any lease
 npm run queue list
 
+# Report elapsed time since the last checkpoint without changing either file
+npm run queue progress --json
+
 # Stop watching a round and delete it from the store
 npm run queue remove 42
 
@@ -273,6 +277,18 @@ npm run queue claim 42
 # Give the round back (only the owning KEEPER_OWNER may release it)
 npm run queue release 42
 ```
+
+### Queue progress report
+
+The progress report uses the checkpoint's `updatedAt` time and the watch
+store's current phase and retry count. Active `awaiting-drand` and
+`awaiting-clear` rounds are considered overdue after 30 minutes without a
+checkpoint; other active phases use 15 minutes. Three or more consecutive
+retries trigger review regardless of elapsed time. Missing, invalid, or
+future-dated checkpoint timestamps (or an unknown phase) are reported as
+`insufficient evidence`; terminal `Settled` and `Voided` rounds remain
+`terminal` regardless of checkpoint age. The report is informational only:
+it does not alter watcher scheduling, the queue store, or checkpoint files.
 
 ### Reconciling the queue and the checkpoint after a restart
 
@@ -316,8 +332,14 @@ Exit codes tell a report with problems apart from no report at all:
 |------|---------|
 | `0` | Both files read, no discrepancies |
 | `1` | Both files read, and something needs a look (any list other than `consistent` is not empty) |
-| `2` | A file is missing, empty, not JSON, or the wrong shape or version: no report. With `--json`, `{"ok": false, "errors": [...]}` with codes such as `file-missing`, `invalid-json`; the message never repeats the file's content |
+| `2` | The store file, or a checkpoint file that exists but cannot be used, is empty, not JSON, or the wrong shape or version: no report. With `--json`, `{"ok": false, "errors": [...]}` with codes such as `file-missing`, `invalid-json`; the message never repeats the file's content |
 | `64` | Bad command line |
+
+A missing checkpoint file is not an error. Both `queue progress` and `queue
+reconcile` treat it as an empty checkpoint without creating it: progress reports
+the rounds with `insufficient evidence`, and reconcile lists the queue rounds as
+`missing-checkpoint` in `missingCounterparts` (exit `0` when the queue is also
+empty, exit `1` when there are discrepancies).
 
 ## Exclusive round leases
 

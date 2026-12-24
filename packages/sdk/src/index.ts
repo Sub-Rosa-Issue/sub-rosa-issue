@@ -211,8 +211,12 @@ export {
   type RedactOptions,
 } from "./redact.js";
 export {
+  buildReceiptTimeline,
   verifyReceiptEvents,
   RECEIPT_EVENT_ERROR_CODES,
+  type ReceiptTimeline,
+  type ReceiptTimelineLedgerGroup,
+  type ReceiptTimelinePhaseGroup,
   type ReceiptEventIssue,
   type ReceiptEventErrorCode,
   type ReceiptEventsVerifyOptions,

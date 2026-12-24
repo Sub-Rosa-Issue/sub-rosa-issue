@@ -173,6 +173,60 @@ export function normalizeRoundId(roundId: RoundIdInput): string {
 
 let writeSequence = 0;
 
+/**
+ * Read stored rounds without mutating the store file. Unlike `KeeperStore`,
+ * a corrupt file is left in place and never renamed. Used by read-only CLI
+ * commands such as `queue progress`.
+ */
+export function readStoredRounds(
+  storePath: string = process.env.KEEPER_STORE_PATH || DEFAULT_STORE_PATH,
+  logger: Logger = diagnostics,
+): WatchedRound[] {
+  let content: string;
+  try {
+    content = fs.readFileSync(storePath, "utf-8");
+  } catch {
+    return [];
+  }
+  if (!content.trim()) return [];
+  let parsed: Partial<StoreData>;
+  try {
+    parsed = JSON.parse(content) as Partial<StoreData>;
+  } catch (e) {
+    logger.warn(
+      "store-failed-to-parse-read-only",
+      `[Store] Failed to parse ${storePath}: ${normalizeError(e).message}`,
+    );
+    return [];
+  }
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    !parsed.rounds ||
+    typeof parsed.rounds !== "object" ||
+    Array.isArray(parsed.rounds)
+  ) {
+    return [];
+  }
+  const rounds: WatchedRound[] = [];
+  for (const [key, value] of Object.entries(parsed.rounds)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      logger.warn("store-dropping-malformed-stored-round-entry-read-only", `[Store] Dropping malformed stored round entry ${key}: expected an object`);
+      continue;
+    }
+    const stored = value as Partial<WatchedRound>;
+    let id: string;
+    try {
+      id = normalizeRoundId(stored.roundId ?? key);
+    } catch {
+      logger.warn("store-dropping-malformed-stored-round-entry-read-only-2", `[Store] Dropping malformed stored round entry ${key}: non-numeric or invalid round id ${JSON.stringify(stored.roundId ?? key)}`);
+      continue;
+    }
+    rounds.push({ ...stored, roundId: id } as WatchedRound);
+  }
+  return rounds.sort((a, b) => compareRoundIds(a.roundId, b.roundId));
+}
+
 export class KeeperStore {
   private readonly storePath: string;
   private data: StoreData;

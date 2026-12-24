@@ -54,6 +54,9 @@ public audit path.
 
 - Lifecycle timeline: create -> commit -> wait R -> open -> reveal -> clear ->
   settle
+- Evidence phases can be opened directly with `?phase=wait_r` (or any phase
+  listed in the trace); **Copy phase link** shares a clean phase URL and
+  announces whether the clipboard action succeeded.
 - Drand banner shows R status
 - Settlement stats: contract balance -> 0
 

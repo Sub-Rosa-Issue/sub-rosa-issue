@@ -7,7 +7,15 @@ const diagnostics = createLogger("services.receipt-cli.src.index");
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { SubRosaClient, parseReceipt, serializeReceipt, verifyReceipt, redactReceipt } from "@sub-rosa/sdk";
+import {
+  SubRosaClient,
+  buildReceiptTimeline,
+  parseReceipt,
+  serializeReceipt,
+  verifyReceipt,
+  redactReceipt,
+  type ReceiptTimeline,
+} from "@sub-rosa/sdk";
 import { MAX_RECEIPT_INPUT_BYTES, ReceiptInputTooLargeError, readCappedReceiptInput } from "./input-limit.js";
 import { buildJsonOutput } from "./json-output.js";
 
@@ -16,6 +24,7 @@ function usage(): never {
 Usage:
   receipt-cli export <roundId>             Fetch receipt from RPC (uses env config)
   receipt-cli verify <receipt.json|-> [--json] [--verify-artifact-checksum <artifact-file>]
+  receipt-cli timeline <receipt.json|-> [--json]
   receipt-cli redact <receipt.json|-> [out]  Redact sensitive fields for public demo
 
 Options for "verify":
@@ -192,6 +201,63 @@ async function cmdRedact(inputPath: string, outputPath?: string) {
   diagnostics.info("wrote-redacted-receipt-to", `Wrote redacted receipt to ${outPath}`);
 }
 
+function formatTimeline(timeline: ReceiptTimeline): string {
+  const lines = [
+    `Round ${timeline.roundId} (${timeline.status})`,
+    `Events: ${timeline.eventCount}`,
+    `Ledger span: ${timeline.ledgerSpan?.first ?? "unknown"}-${timeline.ledgerSpan?.last ?? "unknown"}`,
+  ];
+  for (const phase of timeline.phases) {
+    lines.push(
+      `${phase.phase}: ${phase.eventCount} event(s), ledgers ${phase.ledgerSpan?.first ?? "unknown"}-${phase.ledgerSpan?.last ?? "unknown"}`,
+    );
+    for (const ledger of phase.ledgers) {
+      lines.push(`  ledger ${ledger.ledger}: ${ledger.events.join(", ")}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+async function cmdTimeline(inputPath: string, jsonMode: boolean) {
+  let rawJson: string;
+  try {
+    rawJson = await readCappedReceiptInput(inputPath);
+  } catch (e) {
+    const message = e instanceof ReceiptInputTooLargeError
+      ? e.message
+      : `Cannot read ${inputPath}: ${normalizeError(e).message}`;
+    diagnostics.error("timeline-cannot-read", message);
+    process.exit(1);
+  }
+
+  let receipt;
+  try {
+    receipt = parseReceipt(rawJson);
+  } catch (e) {
+    diagnostics.error(
+      "timeline-invalid-json",
+      `Invalid JSON: ${normalizeError(e).message}`,
+    );
+    process.exit(1);
+  }
+
+  const verification = verifyReceipt(receipt);
+  const timeline = buildReceiptTimeline(receipt, verification);
+  if (!timeline) {
+    diagnostics.error(
+      "timeline-receipt-verification-failed",
+      `Receipt verification failed; refusing to emit timeline (${verification.issues.filter((issue) => issue.severity === "error").length} error(s)).`,
+    );
+    process.exit(1);
+  }
+
+  writeData(
+    jsonMode
+      ? JSON.stringify(timeline, null, 2)
+      : formatTimeline(timeline),
+  );
+}
+
 async function main() {
   const cmd = process.argv[2];
   if (!cmd) usage();
@@ -221,6 +287,14 @@ async function main() {
       const path = filteredArgs.find((a) => !a.startsWith("--"));
       if (!path) usage();
       await cmdVerify(path, jsonMode, artifactPath);
+      break;
+    }
+    case "timeline": {
+      const args = process.argv.slice(3);
+      const jsonMode = args.includes("--json");
+      const filteredArgs = args.filter((arg) => arg !== "--json");
+      if (filteredArgs.length !== 1) usage();
+      await cmdTimeline(filteredArgs[0]!, jsonMode);
       break;
     }
     case "redact": {
