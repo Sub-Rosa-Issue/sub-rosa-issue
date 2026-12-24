@@ -446,11 +446,23 @@ export function reconcileFiles(paths: {
   else if (storeParsed && !storeParsed.ok) errors.push(storeParsed.error);
 
   const checkpointRead = readJsonFile("checkpoint", paths.checkpoint);
-  const checkpointParsed = checkpointRead.ok
+  let checkpointParsed = checkpointRead.ok
     ? parseCheckpointFile(checkpointRead.value, paths.checkpoint)
     : undefined;
-  if (!checkpointRead.ok) errors.push(checkpointRead.error);
-  else if (checkpointParsed && !checkpointParsed.ok) errors.push(checkpointParsed.error);
+  if (!checkpointRead.ok) {
+    if (checkpointRead.error.code === "file-missing") {
+      // A checkpoint is created on the first keeper write. Before that, treat
+      // a missing file as an empty checkpoint instead of failing the report.
+      checkpointParsed = {
+        ok: true,
+        checkpoint: { network: "", contractId: "", records: [], skipped: [] },
+      };
+    } else {
+      errors.push(checkpointRead.error);
+    }
+  } else if (checkpointParsed && !checkpointParsed.ok) {
+    errors.push(checkpointParsed.error);
+  }
 
   if (!storeParsed?.ok || !checkpointParsed?.ok) return { ok: false, errors };
   return reconcileProgress(storeParsed.store, checkpointParsed.checkpoint, paths);

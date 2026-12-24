@@ -13,8 +13,161 @@ import {
 } from "@sub-rosa/time";
 
 import { decideKeeperDryRunAction, type KeeperDryRunPhase } from "./dry-run.js";
+import {
+  UNKNOWN_CHECKPOINT_TIMESTAMP,
+  type KeeperCheckpointFile,
+} from "./checkpoint.js";
 import { VOID_GRACE_SECONDS, type GuardSkipRecord } from "./settlement-guard.js";
 import type { WatchedRound } from "./store.js";
+
+/** Active rounds are flagged for review after these quiet periods. */
+export const KEEPER_PROGRESS_REVIEW_AFTER_SECONDS = {
+  default: 15 * 60,
+  "awaiting-drand": 30 * 60,
+  "awaiting-clear": 30 * 60,
+} as const;
+export const KEEPER_PROGRESS_RETRY_REVIEW_THRESHOLD = 3;
+
+export type KeeperProgressClassification =
+  | "waiting"
+  | "overdue for review"
+  | "terminal"
+  | "insufficient evidence";
+
+export interface KeeperProgressView {
+  classification: KeeperProgressClassification;
+  phase: KeeperDryRunPhase | null;
+  checkpointAt: string | null;
+  elapsedSeconds: number | null;
+  retryCount: number;
+  reviewAfterSeconds: number | null;
+}
+
+export interface KeeperProgressReportEntry extends KeeperProgressView {
+  roundId: string;
+  status: string;
+}
+
+function isTerminalStatus(status: string): boolean {
+  return status === "Settled" || status === "Voided";
+}
+
+function isActiveStatus(status: string): boolean {
+  return status === "Open" || status === "Revealing" || status === "Cleared";
+}
+
+function phaseFromStatus(round: WatchedRound): KeeperDryRunPhase | null {
+  if (round.phase) return round.phase;
+  switch (round.lastStatus) {
+    case "Open":
+      return "awaiting-drand";
+    case "Revealing":
+      return "revealing";
+    case "Cleared":
+      return "ready-to-settle";
+    case "Settled":
+    case "Voided":
+      return "complete";
+    default:
+      return null;
+  }
+}
+
+/** Derive elapsed-progress status without mutating watched or checkpoint state. */
+export function deriveKeeperProgressView(input: {
+  status: string;
+  phase: KeeperDryRunPhase | null;
+  checkpointAt: string | null;
+  retryCount: number;
+  nowMs: number;
+}): KeeperProgressView {
+  const { status, phase, checkpointAt, retryCount, nowMs } = input;
+  const timestampMs =
+    checkpointAt === null || checkpointAt === UNKNOWN_CHECKPOINT_TIMESTAMP
+      ? Number.NaN
+      : Date.parse(checkpointAt);
+  const hasValidTimestamp =
+    Number.isFinite(timestampMs) && timestampMs <= nowMs;
+  const elapsedSeconds = hasValidTimestamp
+    ? Math.floor((nowMs - timestampMs) / 1000)
+    : null;
+
+  if (isTerminalStatus(status) || phase === "complete") {
+    return {
+      classification: "terminal",
+      phase,
+      checkpointAt,
+      elapsedSeconds,
+      retryCount,
+      reviewAfterSeconds: null,
+    };
+  }
+
+  if (!isActiveStatus(status) || phase === null || elapsedSeconds === null) {
+    return {
+      classification: "insufficient evidence",
+      phase,
+      checkpointAt,
+      elapsedSeconds: null,
+      retryCount,
+      reviewAfterSeconds: null,
+    };
+  }
+
+  const reviewAfterSeconds =
+    phase === "awaiting-drand" || phase === "awaiting-clear"
+      ? KEEPER_PROGRESS_REVIEW_AFTER_SECONDS[phase]
+      : KEEPER_PROGRESS_REVIEW_AFTER_SECONDS.default;
+  const classification =
+    retryCount >= KEEPER_PROGRESS_RETRY_REVIEW_THRESHOLD ||
+    elapsedSeconds >= reviewAfterSeconds
+      ? "overdue for review"
+      : "waiting";
+
+  return {
+    classification,
+    phase,
+    checkpointAt,
+    elapsedSeconds,
+    retryCount,
+    reviewAfterSeconds,
+  };
+}
+
+/**
+ * Read-only progress report ordered from the longest elapsed duration to the
+ * shortest. Missing timestamps sort after measured durations.
+ */
+export function buildKeeperProgressReport(
+  rounds: readonly WatchedRound[],
+  checkpoints: Pick<KeeperCheckpointFile, "rounds"> | undefined,
+  clock: Clock = systemClock,
+): KeeperProgressReportEntry[] {
+  const nowMs = clock.nowMs();
+  return rounds
+    .map((round) => {
+      const checkpoint = checkpoints?.rounds[round.roundId];
+      return {
+        roundId: round.roundId,
+        status: round.lastStatus,
+        ...deriveKeeperProgressView({
+          status: round.lastStatus,
+          phase: phaseFromStatus(round),
+          checkpointAt:
+            checkpoint?.updatedAt === UNKNOWN_CHECKPOINT_TIMESTAMP
+              ? null
+              : checkpoint?.updatedAt ?? null,
+          retryCount: round.retryCount,
+          nowMs,
+        }),
+      };
+    })
+    .sort((a, b) => {
+      if (a.elapsedSeconds === null) return b.elapsedSeconds === null ? 0 : 1;
+      if (b.elapsedSeconds === null) return -1;
+      return b.elapsedSeconds - a.elapsedSeconds;
+    });
+}
 
 export type RoundStatus =
   | "Unknown"

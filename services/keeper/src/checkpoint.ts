@@ -201,7 +201,8 @@ function emptyFile(
 }
 
 /** Placeholder for entries written before a timestamp was recorded. */
-const UNKNOWN_TIMESTAMP = "1970-01-01T00:00:00.000Z";
+export const UNKNOWN_CHECKPOINT_TIMESTAMP = "1970-01-01T00:00:00.000Z";
+const UNKNOWN_TIMESTAMP = UNKNOWN_CHECKPOINT_TIMESTAMP;
 
 function isKeeperStep(value: unknown): value is KeeperStep {
   return (

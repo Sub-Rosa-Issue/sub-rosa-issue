@@ -12,6 +12,90 @@ export type LifecyclePhase =
   | "clear"
   | "settle";
 
+const LIFECYCLE_PHASES: ReadonlySet<string> = new Set([
+  "create_round",
+  "commit",
+  "wait_r",
+  "open_reveal",
+  "reveal_all",
+  "clear",
+  "settle",
+]);
+
+function isLifecyclePhase(value: unknown): value is LifecyclePhase {
+  return (
+    typeof value === "string" && LIFECYCLE_PHASES.has(value)
+  );
+}
+
+function tracePhases(trace: unknown): LifecyclePhase[] | null {
+  if (typeof trace !== "object" || trace === null || !("lifecycle" in trace)) {
+    return null;
+  }
+  const lifecycle = (trace as { lifecycle?: unknown }).lifecycle;
+  if (!Array.isArray(lifecycle) || lifecycle.length === 0) return null;
+  const phases: LifecyclePhase[] = [];
+  for (const entry of lifecycle) {
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !("phase" in entry) ||
+      !isLifecyclePhase((entry as { phase?: unknown }).phase)
+    ) {
+      return null;
+    }
+    phases.push((entry as { phase: LifecyclePhase }).phase);
+  }
+  return phases;
+}
+
+/** Resolve a phase only when it is present in the supplied trace lifecycle. */
+export function resolveLifecyclePhase(
+  trace: unknown,
+  value: string | null,
+): LifecyclePhase | null {
+  if (value === null || !isLifecyclePhase(value)) return null;
+  return tracePhases(trace)?.includes(value) ? value : null;
+}
+
+/** Select the active trace phase, falling back to its first valid lifecycle step. */
+export function defaultLifecyclePhase(trace: unknown): LifecyclePhase | null {
+  const lifecycle = tracePhases(trace);
+  if (!lifecycle) return null;
+  const entries = (trace as { lifecycle: Array<{ phase: LifecyclePhase; status?: string }> }).lifecycle;
+  const active = entries.find((entry) => entry.status === "active");
+  return active?.phase ?? lifecycle[0] ?? null;
+}
+
+/**
+ * Share a clean URL: keep the current public route but omit unrelated query
+ * parameters and fragments that may contain private or temporary state.
+ */
+export function createShareablePhaseUrl(
+  currentHref: string,
+  phase: LifecyclePhase,
+): string {
+  const current = new URL(currentHref);
+  const shared = new URL(current.pathname, current.origin);
+  shared.searchParams.set("phase", phase);
+  return shared.toString();
+}
+
+/** Copy feedback is returned to the caller so the UI can announce failures. */
+export async function copyShareablePhaseUrl(
+  currentHref: string,
+  phase: LifecyclePhase,
+  clipboard: Pick<Clipboard, "writeText"> | undefined,
+): Promise<boolean> {
+  try {
+    if (!clipboard) throw new Error("Clipboard API is unavailable");
+    await clipboard.writeText(createShareablePhaseUrl(currentHref, phase));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface DemoTrace {
   meta: {
     title: string;
