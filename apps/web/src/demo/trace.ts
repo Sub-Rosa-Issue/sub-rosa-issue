@@ -114,6 +114,7 @@ export interface DemoTrace {
     label: string;
     detail: string;
     status: "done" | "active" | "pending";
+    timestampMs?: number;
   }>;
   bidders: Array<{
     label: string;
@@ -171,6 +172,90 @@ export interface DemoTrace {
 }
 
 export const DEMO_TRACE = GENERATED as unknown as DemoTrace;
+
+export interface LifecycleTranscriptRow {
+  phase: LifecyclePhase;
+  phaseIndex: number;
+  timestampMs?: number;
+  eventLabel: string;
+  label: string;
+  detail: string;
+  status: "done" | "active" | "pending";
+}
+
+export function buildLifecycleTranscript(
+  lifecycle: DemoTrace["lifecycle"],
+): LifecycleTranscriptRow[] {
+  const timestampLabels = new Map<number, string>();
+  let nextLabel = 1;
+  return lifecycle.map((step, phaseIndex) => {
+    const timestamp = step.timestampMs;
+    let eventLabel: string;
+    if (timestamp === undefined) {
+      eventLabel = `Phase ${String(phaseIndex + 1).padStart(2, "0")}`;
+    } else {
+      let label = timestampLabels.get(timestamp);
+      if (!label) {
+        label = `Event ${String(nextLabel++).padStart(2, "0")}`;
+        timestampLabels.set(timestamp, label);
+      }
+      eventLabel = label;
+    }
+    return {
+      phase: step.phase,
+      phaseIndex,
+      ...(timestamp === undefined ? {} : { timestampMs: timestamp }),
+      eventLabel,
+      label: step.label,
+      detail: step.detail,
+      status: step.status,
+    };
+  });
+}
+
+export interface LifecyclePlaybackState {
+  activeIndex: number;
+  playing: boolean;
+}
+
+export type LifecyclePlaybackAction =
+  | { type: "seek"; index: number }
+  | { type: "toggle" }
+  | { type: "tick" }
+  | { type: "pause" };
+
+export function reduceLifecyclePlayback(
+  state: LifecyclePlaybackState,
+  action: LifecyclePlaybackAction,
+  rowCount: number,
+): LifecyclePlaybackState {
+  if (rowCount === 0) return { activeIndex: 0, playing: false };
+  if (action.type === "pause") return { ...state, playing: false };
+  if (action.type === "seek") {
+    return {
+      activeIndex: Math.max(0, Math.min(rowCount - 1, action.index)),
+      playing: false,
+    };
+  }
+  if (action.type === "toggle") return { ...state, playing: !state.playing };
+  if (state.activeIndex >= rowCount - 1) {
+    return { ...state, playing: false };
+  }
+  return { ...state, activeIndex: state.activeIndex + 1 };
+}
+
+export function lifecycleKeyboardTarget(
+  key: string,
+  currentIndex: number,
+  rowCount: number,
+): number | undefined {
+  if (rowCount === 0) return undefined;
+  if (key === "Home") return 0;
+  if (key === "End") return rowCount - 1;
+  if (key === "ArrowDown") return Math.min(rowCount - 1, currentIndex + 1);
+  if (key === "ArrowUp") return Math.max(0, currentIndex - 1);
+  return undefined;
+}
 
 export const isTraceSettled = (trace: DemoTrace = DEMO_TRACE) =>
   trace.meta.roundStatus === "Settled";

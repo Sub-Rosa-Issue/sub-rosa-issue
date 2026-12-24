@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -167,6 +168,135 @@ test(
       assert.equal(report[1]?.classification, "overdue for review");
       assert.equal(readFileSync(storePath, "utf8"), beforeStore);
       assert.equal(readFileSync(checkpointPath, "utf8"), beforeCheckpoint);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "queue progress succeeds cleanly and stays read-only when the checkpoint is missing",
+  { timeout: 30_000 },
+  () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "sub-rosa-queue-progress-missing-"));
+    const storePath = join(tempDir, "keeper-store.json");
+    const checkpointPath = join(tempDir, "missing-checkpoint.json");
+    writeFileSync(
+      storePath,
+      JSON.stringify({
+        rounds: {
+          "1": {
+            roundId: "1",
+            lastStatus: "Open",
+            phase: "awaiting-drand",
+            retryCount: 0,
+          },
+        },
+      }),
+    );
+    const beforeStore = readFileSync(storePath, "utf8");
+    const run = (args: string[]) =>
+      spawnSync(process.execPath, ["--import", "tsx", "src/queue.ts", ...args], {
+        cwd: new URL("..", import.meta.url),
+        env: {
+          ...process.env,
+          KEEPER_STORE_PATH: storePath,
+          KEEPER_CHECKPOINT_PATH: checkpointPath,
+        },
+        encoding: "utf-8",
+      });
+
+    try {
+      const first = run(["progress", "--json"]);
+      const second = run(["progress", "--json"]);
+      assert.equal(first.status, 0, first.stderr);
+      assert.equal(second.status, 0, second.stderr);
+      assert.equal(first.stdout, second.stdout);
+      const report = JSON.parse(first.stdout) as Array<{
+        roundId: string;
+        classification: string;
+        elapsedSeconds: number | null;
+      }>;
+      assert.equal(report.length, 1);
+      assert.equal(report[0]?.roundId, "1");
+      assert.equal(report[0]?.classification, "insufficient evidence");
+      assert.equal(report[0]?.elapsedSeconds, null);
+      assert.equal(existsSync(checkpointPath), false);
+      assert.equal(readFileSync(storePath, "utf8"), beforeStore);
+      assert.deepEqual(readdirSync(tempDir), ["keeper-store.json"]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "queue progress accepts --store/--checkpoint and rejects bad arguments with exit 64",
+  { timeout: 30_000 },
+  () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "sub-rosa-queue-progress-flags-"));
+    const storePath = join(tempDir, "store.json");
+    const checkpointPath = join(tempDir, "checkpoint.json");
+    writeFileSync(storePath, JSON.stringify({ rounds: {} }));
+    const run = (args: string[]) =>
+      spawnSync(process.execPath, ["--import", "tsx", "src/queue.ts", "progress", ...args], {
+        cwd: new URL("..", import.meta.url),
+        env: { ...process.env, KEEPER_STORE_PATH: "", KEEPER_CHECKPOINT_PATH: "" },
+        encoding: "utf-8",
+      });
+
+    try {
+      const ok = run(["--store", storePath, "--checkpoint", checkpointPath, "--json"]);
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.deepEqual(JSON.parse(ok.stdout), []);
+      assert.equal(existsSync(checkpointPath), false);
+
+      for (const args of [["--bogus"], ["--store"], ["--store", "--json"], ["extra"]]) {
+        const bad = run(args);
+        assert.equal(bad.status, 64, args.join(" "));
+        assert.match(bad.stderr, /Usage: npm run queue progress/);
+      }
+      assert.deepEqual(readdirSync(tempDir), ["store.json"]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "queue progress leaves corrupt store and checkpoint files untouched",
+  { timeout: 30_000 },
+  () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "sub-rosa-queue-progress-corrupt-"));
+    const storePath = join(tempDir, "keeper-store.json");
+    const checkpointPath = join(tempDir, "keeper-checkpoint.json");
+    writeFileSync(storePath, '{ "rounds": { "1": ');
+    writeFileSync(checkpointPath, "{ not json");
+    const beforeStore = readFileSync(storePath, "utf8");
+    const beforeCheckpoint = readFileSync(checkpointPath, "utf8");
+
+    try {
+      const result = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "src/queue.ts", "progress", "--json"],
+        {
+          cwd: new URL("..", import.meta.url),
+          env: {
+            ...process.env,
+            KEEPER_STORE_PATH: storePath,
+            KEEPER_CHECKPOINT_PATH: checkpointPath,
+          },
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), []);
+      assert.equal(readFileSync(storePath, "utf8"), beforeStore);
+      assert.equal(readFileSync(checkpointPath, "utf8"), beforeCheckpoint);
+      assert.deepEqual(readdirSync(tempDir).sort(), [
+        "keeper-checkpoint.json",
+        "keeper-store.json",
+      ]);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
