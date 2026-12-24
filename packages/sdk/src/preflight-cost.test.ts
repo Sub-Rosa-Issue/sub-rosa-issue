@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { formatSubRosaError } from "./diagnostics.js";
 import { SubRosaPreflightError } from "./errors.js";
 import type { PreflightResult } from "./preflight.js";
 import {
@@ -46,14 +47,16 @@ describe("summarizePreflightCosts", () => {
   });
 
   it("reports a failed settle separately and never sums it", () => {
+    const error = new SubRosaPreflightError({
+      kind: "contract_error",
+      operation: "settle",
+      message: "Contract rejected call: not ready",
+    });
     const failed: PreflightResult<unknown> = {
       ok: false,
       operation: "settle",
-      error: new SubRosaPreflightError({
-        kind: "contract_error",
-        operation: "settle",
-        message: "Contract rejected call: not ready",
-      }),
+      error,
+      diagnostic: formatSubRosaError(error),
       fee: { transactionFee: 100, minResourceFee: 123_456n },
     };
     const report = summarizePreflightCosts([

@@ -11,6 +11,12 @@ import {
   type WatchedRound,
 } from "./store.js";
 import { runReconcileCli } from "./reconcile.js";
+import {
+  KeeperQueueQueryError,
+  formatQueuedWorkJson,
+  formatQueuedWorkText,
+  inspectQueuedWork,
+} from "./queue-inspect.js";
 
 export { normalizeRoundId, type RoundIdInput, type WatchedRound };
 
@@ -372,6 +378,9 @@ Commands:
   release <roundId>  Give back a lease this owner holds on a round
   reconcile          Compare the queue with the checkpoint, read-only (never writes)
   inspect <roundId>  Show why a round is, or isn't, in the active queue
+  inspect-work <round|all> [--limit N] [--cursor TOKEN] [--json]
+                     List stored work by round, read-only
+                     (comma-separated round ids are allowed)
 `);
   process.exit(1);
 }
@@ -391,6 +400,21 @@ function main() {
       stdout: (text) => process.stdout.write(text),
       stderr: (text) => process.stderr.write(text),
     });
+    return;
+  }
+  if (cmd === "inspect-work") {
+    // Also dispatched before the store is built, for the same reason.
+    const inspectArgs = parseInspectArgs(args.slice(1));
+    const page = inspectQueuedWork({
+      rounds: inspectArgs.rounds,
+      pageSize: inspectArgs.pageSize,
+      cursor: inspectArgs.cursor,
+    });
+    process.stdout.write(
+      inspectArgs.json
+        ? `${formatQueuedWorkJson(page)}\n`
+        : formatQueuedWorkText(page),
+    );
     return;
   }
   const store = new KeeperStore();
@@ -488,6 +512,63 @@ function main() {
     diagnostics.error("unknown-command", `Unknown command: ${cmd}`);
     usage();
   }
+}
+
+interface ParsedInspectArgs {
+  rounds: "all" | string[];
+  pageSize?: number;
+  cursor?: string;
+  json: boolean;
+}
+
+function parseInspectArgs(args: string[]): ParsedInspectArgs {
+  let rawSelection: string | undefined;
+  let pageSize: number | undefined;
+  let cursor: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--limit") {
+      const value = args[i + 1];
+      if (value === undefined) {
+        throw new KeeperQueueQueryError("--limit requires a value");
+      }
+      i += 1;
+      pageSize = Number(value);
+      if (!Number.isInteger(pageSize)) {
+        throw new KeeperQueueQueryError(
+          `--limit must be an integer, got ${JSON.stringify(value)}`,
+        );
+      }
+    } else if (arg === "--cursor") {
+      const value = args[i + 1];
+      if (value === undefined) {
+        throw new KeeperQueueQueryError("--cursor requires a value");
+      }
+      i += 1;
+      cursor = value;
+    } else if (arg.startsWith("--")) {
+      throw new KeeperQueueQueryError(`unknown option: ${arg}`);
+    } else if (rawSelection === undefined) {
+      rawSelection = arg;
+    } else {
+      throw new KeeperQueueQueryError(`unexpected argument: ${arg}`);
+    }
+  }
+
+  if (rawSelection === undefined || rawSelection.trim() === "") {
+    throw new KeeperQueueQueryError(
+      "missing round selection: pass a round id, comma-separated round ids, or 'all'",
+    );
+  }
+  const rounds =
+    rawSelection.trim() === "all"
+      ? "all"
+      : rawSelection.split(",").map((part) => part.trim());
+  return { rounds, pageSize, cursor, json };
 }
 
 const isCli =

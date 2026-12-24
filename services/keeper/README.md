@@ -24,6 +24,7 @@ pnpm --filter @sub-rosa/keeper run watch
 | `npm run queue claim N` | Take the exclusive lease on a round |
 | `npm run queue release N` | Give back a lease this owner holds |
 | `npm run queue reconcile` | Read-only report of where the saved queue and the checkpoint disagree |
+| `npm run queue inspect-work N` | Read-only listing of stored work for a round, several rounds, or `all` |
 
 ## Deadline forecast
 
@@ -355,6 +356,101 @@ Exit codes tell a report with problems apart from no report at all:
 | `1` | Both files read, and something needs a look (any list other than `consistent` is not empty) |
 | `2` | A file is missing, empty, not JSON, or the wrong shape or version: no report. With `--json`, `{"ok": false, "errors": [...]}` with codes such as `file-missing`, `invalid-json`; the message never repeats the file's content |
 | `64` | Bad command line |
+
+## Offline inspection of queued work by round
+
+Operators can inspect the jobs associated with one round (or a comma-separated
+selection of rounds, or `all`) without starting a keeper. `inspect-work` reads the
+saved store in read-only mode: it never creates, rewrites, or backs up the file,
+even when the store is corrupted. The round selection is validated, records are
+ordered by round id (numeric ascending) with source order kept for ties, and
+matching work is grouped by next `step` and queue `state`. Retry metadata
+(`retry.count`, `retry.lastError`, `retry.lastAction`) and lease details are
+shown where the store has them. A lease is shown only when its contract and
+network match the round, under the same rules `claim` uses.
+
+```bash
+# Human-readable output
+KEEPER_STORE_PATH=.keeper-store.json npm run queue inspect-work 42
+
+# Paged JSON with stable continuation
+npm run queue inspect-work 42,43 --limit 20 --json
+npm run queue inspect-work 42,43 --limit 20 --json --cursor <nextCursor>
+
+# Inspect every stored round
+npm run queue inspect-work all --json
+```
+
+A selection with no matching records returns an explicit empty result
+(`"empty": true`, `total: 0`, `nextCursor: null`; text output says
+`No queued work found ...`). An invalid round id, empty selection, unknown
+option, bad limit, or cursor from another selection exits with status `1`.
+
+Reproducible example. Given this `.keeper-store.json`:
+
+```json
+{
+  "rounds": {
+    "42": {
+      "roundId": "42",
+      "contractId": "CAPTODE...",
+      "network": "Test SDF Network ; September 2015",
+      "lastStatus": "Open",
+      "phase": "awaiting-drand",
+      "queueStatus": "queued",
+      "retryCount": 1,
+      "lastError": "rpc timeout",
+      "lastAction": "opened"
+    }
+  }
+}
+```
+
+Running:
+
+```bash
+KEEPER_STORE_PATH=.keeper-store.json npm run queue inspect-work 42 --json
+```
+
+prints:
+
+```json
+{
+  "selection": {
+    "rounds": [
+      "42"
+    ]
+  },
+  "total": 1,
+  "count": 1,
+  "empty": false,
+  "groups": [
+    {
+      "step": "open-reveal",
+      "state": "queued",
+      "count": 1,
+      "items": [
+        {
+          "roundId": "42",
+          "contractId": "CAPTODE...",
+          "network": "Test SDF Network ; September 2015",
+          "step": "open-reveal",
+          "state": "queued",
+          "status": "Open",
+          "retry": {
+            "count": 1,
+            "lastError": "rpc timeout",
+            "lastAction": "opened"
+          },
+          "lease": null,
+          "sourceIndex": 0
+        }
+      ]
+    }
+  ],
+  "nextCursor": null
+}
+```
 
 ## Exclusive round leases
 
