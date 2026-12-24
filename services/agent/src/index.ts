@@ -45,3 +45,18 @@ export {
   type BidderStageFailed,
   type BidderStageStarted,
 } from "./progress.js";
+
+export {
+  buildSpendingLedger,
+  formatSpendingLedgerReport,
+  serializeSpendingLedger,
+  type AgentRoundSpendingEntry,
+  type AppraisalAllowanceInput,
+  type AppraisalLedgerRecord,
+  type AppraisalOutcomeStatus,
+  type BuildSpendingLedgerOptions,
+  type LedgerBucket,
+  type LedgerDiscrepancy,
+  type LedgerDiscrepancyCode,
+  type SpendingLedger,
+} from "./spending-ledger.js";
