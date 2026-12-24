@@ -290,6 +290,8 @@ export {
   type KeeperReadiness,
   type KeeperNotReadyReason,
   type StatusClientOptions,
+  type GetRoundsOptions,
+  type RoundStatusOutcome,
   fetchKeeperStatus,
 } from "./status-client.js";
 
