@@ -65,6 +65,8 @@ const EXPECTED_EXPORTS = [
   "createOzChannelsSubmitter",
   "createOzChannelsSubmitterFromEnv",
   "compareDeployment",
+  "compareRoundIds",
+  "diffKeeperStatusSnapshots",
   "createSacBalanceReader",
   "defaultMainnetReadinessInput",
   "deploymentChecks",

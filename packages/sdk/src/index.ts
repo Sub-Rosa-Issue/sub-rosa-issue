@@ -238,6 +238,20 @@ export {
   type DashboardSnapshot,
 } from "./status.js";
 
+// Pure diff between two keeper status snapshots (issue #716).
+export {
+  compareRoundIds,
+  diffKeeperStatusSnapshots,
+  type CommonRoundChange,
+  type CompareStatusSnapshotsOptions,
+  type HealthDiff,
+  type MissingRound,
+  type RoundMissingReason,
+  type SideCounts,
+  type StatusDiff,
+  type StatusSnapshot,
+} from "./status-diff.js";
+
 // Fetch client for the keeper status API.
 export {
   KeeperStatusClient,
