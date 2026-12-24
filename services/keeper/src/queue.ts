@@ -6,6 +6,7 @@ import { systemClock } from "@sub-rosa/time";
 import {
   KeeperStore,
   normalizeRoundId,
+  parseLeaseMs,
   compareRoundIds,
   type RoundIdInput,
   type WatchedRound,

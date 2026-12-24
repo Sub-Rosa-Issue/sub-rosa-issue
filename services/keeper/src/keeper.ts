@@ -36,7 +36,11 @@ import {
   type TimeContext,
 } from "@sub-rosa/time";
 
-import type { SettlementGuard } from "./settlement-guard.js";
+import {
+  CHECKPOINT_SKIP_STEPS,
+  type KeeperStep,
+  type WatchCheckpoint,
+} from "./checkpoint.js";
 
 export type KeeperLogger = (msg: string) => void;
 
@@ -56,6 +60,11 @@ export interface KeeperDeps {
    * re-broadcast — that is what stops a restart from resettling a round.
    */
   checkpoint?: WatchCheckpoint;
+  /**
+   * Duplicate suppression plus the contract's settle/void rules. When present,
+   * a settle or void the contract would reject is refused before it is sent.
+   */
+  settlementGuard?: SettlementGuard;
 }
 
 export interface SkipRecord {
@@ -376,21 +385,44 @@ export async function closeRound(
       log(`settle skipped: checkpoint records the round as settled`);
       result.skipped.push("settle already complete (checkpoint)");
     } else {
-      try {
-        await sdk.settle(rid);
-        result.settled = true;
-        log(`settled round ${rid}`);
-        recordStep(deps, rid, "settle");
-      } catch (e) {
-        if (errorMatches(e, ["AlreadySettled", "NotCleared", "WrongStatus"])) {
-          result.skipped.push(`settle skipped: ${errorName(e)}`);
-          // The contract telling us it is already settled is proof the step landed —
-          // record it so the next restart does not broadcast it again.
-          if (errorMatches(e, ["AlreadySettled"])) {
-            recordStep(deps, rid, "settle");
-          }
+      const guard = deps.settlementGuard;
+      let refused = false;
+      if (guard) {
+        // The contract decides the winner and the refund set; we check our local
+        // view of both before paying for a transaction it would reject.
+        const view = await readSettlementView(sdk, rid, clock.nowSeconds());
+        const check = guard.checkSettle(view);
+        if (check.allowed) {
+          guard.markSubmitted(rid);
         } else {
-          throw e;
+          refused = true;
+          result.guardSkip = contractRefusal(check.event);
+          const reason = describeSettlementSkip(check.event);
+          result.skipped.push(`settle refused: ${reason}`);
+          log(`settle refused for round ${rid}: ${reason}`);
+        }
+      }
+
+      if (!refused) {
+        try {
+          await sdk.settle(rid);
+          result.settled = true;
+          guard?.markTerminal(rid, "settled on-chain");
+          log(`settled round ${rid}`);
+          recordStep(deps, rid, "settle");
+        } catch (e) {
+          if (errorMatches(e, ["AlreadySettled", "NotCleared", "WrongStatus"])) {
+            result.skipped.push(`settle skipped: ${errorName(e)}`);
+            guard?.markTerminal(rid, errorName(e));
+            // The contract telling us it is already settled is proof the step landed —
+            // record it so the next restart does not broadcast it again.
+            if (errorMatches(e, ["AlreadySettled"])) {
+              recordStep(deps, rid, "settle");
+            }
+          } else {
+            guard?.markRetryable(rid, errorName(e));
+            throw e;
+          }
         }
       }
     }
@@ -488,6 +520,14 @@ export async function voidIfStale(
     const reason = describeSettlementSkip(checked.event);
     result.skipped.push(`void refused: ${reason}`);
     log(`void refused for round ${rid}: ${reason}`);
+    return result;
+  }
+
+  if (stepAlreadyDone(deps, rid, "void")) {
+    // A lagging replica can still report Open after a confirmed void.
+    log(`void skipped: checkpoint records the round as voided`);
+    result.skipped.push("void already complete (checkpoint)");
+    result.finalStatus = round.status.tag;
     return result;
   }
 
