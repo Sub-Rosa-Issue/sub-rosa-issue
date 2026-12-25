@@ -213,6 +213,20 @@ pnpm mainnet:verify         # mainnet read-only proof
 | 2 | Named testnet pilot | Hosted keeper, operator dashboard, public pilot report, partner feedback |
 | 3 | Capped mainnet beta | Reviewed contracts, production keeper ops, capped real-asset round, launch docs |
 
+### Dashboard refresh sharing
+
+To verify shared refresh ownership, run the web app with `VITE_DASHBOARD_ENDPOINT`
+pointing at a public dashboard endpoint, then open the same network dashboard in
+two browser tabs. The active tab holds a 15-second refresh lease and polls every
+30 seconds; the other tab receives validated snapshots. Close the active tab:
+the remaining tab takes over after the lease expires and resumes polling. If
+browser storage is unavailable, each tab polls independently so the dashboard
+remains usable.
+
+Each tab first fetches its own snapshot. Tabs only share updates for the same endpoint, network, contract and round. Older timestamps are ignored. For
+example, if one tab has round 12 from `12:00Z`, a message for round 11 or round
+12 from `11:59Z` cannot replace it.
+
 ## Cryptographic design (Privacy track)
 
 - **Seal:** Drand tlock IBE, `bls-unchained-g1-rfc9380`

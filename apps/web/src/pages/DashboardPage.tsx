@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Sub Rosa contributors
+import { useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { useDashboardData } from "../hooks/useDashboardData";
 import { LOGO_SRC } from "../lib/chain";
+import { formatAge } from "../lib/format";
 import {
   RoundStatusCard,
   KeeperStatusCard,
@@ -10,37 +12,78 @@ import {
   SettlementCard,
   DashboardEmptyState,
   DashboardErrorState,
+  FreshnessBreakdown,
 } from "../components/dashboard";
 import { parseDashboardSelection, serializeDashboardSelection } from "../dashboard/selection";
 import { clearRecentRounds, readRecentRounds, rememberRecentRound } from "../dashboard/recent-rounds";
 import type { DashboardSection, PublicRoundSelection, RecentRoundContext } from "../dashboard/types";
 import { configuredNetworkPassphrase, publicEnv } from "../lib/config";
 
-function StaleBanner({ fetchedAt }: { fetchedAt: string }) {
+function BannerIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+/** When the displayed data was fetched, both relative and absolute. */
+function DataAge({ fetchedAt, ageMs }: { fetchedAt: string; ageMs: number | null }) {
+  if (ageMs === null) return <span>Data age unknown.</span>;
   const formatted = new Intl.DateTimeFormat(undefined, {
     dateStyle: "short",
     timeStyle: "short",
   }).format(Date.parse(fetchedAt));
   return (
+    <span>
+      {`Last fetched ${formatAge(ageMs)} (${formatted}).`}
+    </span>
+  );
+}
+
+function StaleBanner({ fetchedAt, ageMs }: { fetchedAt: string; ageMs: number | null }) {
+  return (
     <div className="dashboard-stale-banner">
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <circle cx="12" cy="12" r="10" />
-        <line x1="12" y1="8" x2="12" y2="12" />
-        <line x1="12" y1="16" x2="12.01" y2="16" />
-      </svg>
-      <span>
-        Data may be stale. Last fetched:{" "}
-        {formatted}
-      </span>
+      <BannerIcon />
+      <span>Data may be stale.</span>
+      <DataAge fetchedAt={fetchedAt} ageMs={ageMs} />
+    </div>
+  );
+}
+
+function OutageBanner({
+  fetchedAt,
+  ageMs,
+  retrying,
+  onRetry,
+}: {
+  fetchedAt: string;
+  ageMs: number | null;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="dashboard-stale-banner">
+      <BannerIcon />
+      {/* Only the fixed message is an alert, so the ticking age is not re-announced. */}
+      <span role="alert">Refresh failed. Showing the last successful data.</span>
+      <DataAge fetchedAt={fetchedAt} ageMs={ageMs} />
+      <button type="button" className="secondary-action compact" onClick={onRetry}>
+        {retrying ? "Retrying..." : "Retry now"}
+      </button>
     </div>
   );
 }
@@ -51,6 +94,75 @@ function LoadingState() {
       <div className="dashboard-spinner" />
       <p>Loading dashboard...</p>
     </div>
+  );
+}
+
+function formatRecordedAt(value: string): string {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(parsed);
+}
+
+function RecordedSnapshotBanner({ recordedAt }: { recordedAt: string }) {
+  return (
+    <div className="dashboard-recorded-banner" role="status">
+      <strong>Recorded snapshot</strong>
+      <span>
+        Live data is hidden. Showing data recorded at{" "}
+        {formatRecordedAt(recordedAt)}.
+      </span>
+    </div>
+  );
+}
+
+function SnapshotImportErrorBanner({
+  error,
+}: {
+  error: DashboardSnapshotImportError;
+}) {
+  return (
+    <div className="dashboard-import-error" role="alert">
+      <strong>Could not inspect snapshot</strong>
+      <p>{error.message}</p>
+      {error.issues.length > 0 && (
+        <ul>
+          {error.issues.map((issue) => (
+            <li key={issue}>{issue}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function DashboardSummaryPreview({
+  summary,
+  json,
+  onDownload,
+}: {
+  summary: DashboardSummary;
+  json: string;
+  onDownload: () => void;
+}) {
+  return (
+    <section className="dashboard-summary" aria-labelledby="dashboard-summary-title">
+      <div className="dashboard-summary-header">
+        <div>
+          <h2 id="dashboard-summary-title">Privacy-preserving summary</h2>
+          <p>Public counts and freshness only; addresses, bids and errors are omitted.</p>
+        </div>
+        <span className={`dashboard-source dashboard-source-${summary.source}`}>
+          {summary.source}
+        </span>
+      </div>
+      <pre className="dashboard-summary-preview">{json}</pre>
+      <button type="button" className="secondary-action" onClick={onDownload}>
+        Download JSON
+      </button>
+    </section>
   );
 }
 
@@ -170,9 +282,9 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
             type="button"
             className="secondary-action compact"
             onClick={refetch}
-            disabled={loading}
+            disabled={loading || inspecting}
           >
-            {loading ? "Refreshing..." : "Refresh"}
+            {loading ? "Refreshing..." : inspecting ? "Live hidden" : "Refresh"}
           </button>
           <button type="button" className="secondary-action compact" onClick={goHome}>
             Back to home
@@ -191,7 +303,18 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <p>Real-time keeper actions and settlement status</p>
       </motion.header>
 
-      {stale && data && <StaleBanner fetchedAt={data.meta.fetchedAt} />}
+      {recorded && <RecordedSnapshotBanner recordedAt={recorded.meta.fetchedAt} />}
+      {importError && <SnapshotImportErrorBanner error={importError} />}
+      {!inspecting && data && error ? (
+        <OutageBanner
+          fetchedAt={data.meta.fetchedAt}
+          ageMs={live.ageMs}
+          retrying={loading}
+          onRetry={refetch}
+        />
+      ) : !inspecting && data && live.stale ? (
+        <StaleBanner fetchedAt={data.meta.fetchedAt} ageMs={live.ageMs} />
+      ) : null}
 
       {malformed ? (
         <DashboardErrorState
@@ -202,8 +325,6 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <DashboardEmptyState />
       ) : loading && !data ? (
         <LoadingState />
-      ) : error ? (
-        <DashboardErrorState error={error} onRetry={refetch} />
       ) : !data ? (
         <DashboardEmptyState />
       ) : (

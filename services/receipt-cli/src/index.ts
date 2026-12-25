@@ -7,18 +7,33 @@ const diagnostics = createLogger("services.receipt-cli.src.index");
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { SubRosaClient, parseReceipt, serializeReceipt, verifyReceipt, redactReceipt } from "@sub-rosa/sdk";
+import {
+  SubRosaClient,
+  buildReceiptTimeline,
+  parseReceipt,
+  serializeReceipt,
+  verifyReceipt,
+  redactReceipt,
+  compareReceipts,
+  type ReceiptComparisonResult,
+  type ReceiptTimeline,
+} from "@sub-rosa/sdk";
 import { MAX_RECEIPT_INPUT_BYTES, ReceiptInputTooLargeError, readCappedReceiptInput } from "./input-limit.js";
 import { buildJsonOutput } from "./json-output.js";
+import { comparisonExitCode, formatComparisonText } from "./compare.js";
 
 function usage(): never {
   diagnostics.error("usage-receipt-cli-export-roundid-fetch-receipt-from-rpc", `
 Usage:
   receipt-cli export <roundId>             Fetch receipt from RPC (uses env config)
   receipt-cli verify <receipt.json|-> [--json] [--verify-artifact-checksum <artifact-file>]
+  receipt-cli timeline <receipt.json|-> [--json]
   receipt-cli redact <receipt.json|-> [out]  Redact sensitive fields for public demo
+  receipt-cli compare <left.json|-> <right.json|-> [--json]
+                                          Compare two verified receipts offline
+                                          (exit 0 equivalent, 1 changed, 2 rejected)
 
-Options for "verify":
+Options for "verify" and "compare":
   --json                                  Print machine-readable verification output
   --verify-artifact-checksum <artifact-file>
                                           Verify the checksum of the required artifact file
@@ -192,6 +207,103 @@ async function cmdRedact(inputPath: string, outputPath?: string) {
   diagnostics.info("wrote-redacted-receipt-to", `Wrote redacted receipt to ${outPath}`);
 }
 
+async function cmdCompare(leftPath: string, rightPath: string, jsonMode: boolean) {
+  const rejected = (side: "left" | "right", message: string): ReceiptComparisonResult => ({
+    status: "rejected",
+    identity: { network: null, contractId: null, roundId: null },
+    metadataChanges: [],
+    materialChanges: [],
+    rejections: [{ side, code: "parse_error", message }],
+  });
+  const emit = (result: ReceiptComparisonResult): never => {
+    writeData(jsonMode ? JSON.stringify(result, null, 2) : formatComparisonText(result));
+    process.exit(comparisonExitCode(result));
+  };
+
+  if (leftPath === "-" && rightPath === "-") {
+    emit(rejected("right", "only one receipt can be read from stdin (-)"));
+  }
+
+  const receipts = [];
+  for (const [side, path] of [["left", leftPath], ["right", rightPath]] as const) {
+    let rawJson: string;
+    try {
+      rawJson = await readCappedReceiptInput(path);
+    } catch (e) {
+      const message = e instanceof ReceiptInputTooLargeError
+        ? e.message
+        : `Cannot read ${path}: ${normalizeError(e).message}`;
+      emit(rejected(side, message));
+    }
+    try {
+      receipts.push(parseReceipt(rawJson!));
+    } catch (e) {
+      emit(rejected(side, `Invalid JSON: ${normalizeError(e).message}`));
+    }
+  }
+
+  // compareReceipts runs the existing offline verification on both files
+  // before comparing them; no network calls are made.
+  emit(compareReceipts(receipts[0]!, receipts[1]!));
+}
+
+function formatTimeline(timeline: ReceiptTimeline): string {
+  const lines = [
+    `Round ${timeline.roundId} (${timeline.status})`,
+    `Events: ${timeline.eventCount}`,
+    `Ledger span: ${timeline.ledgerSpan?.first ?? "unknown"}-${timeline.ledgerSpan?.last ?? "unknown"}`,
+  ];
+  for (const phase of timeline.phases) {
+    lines.push(
+      `${phase.phase}: ${phase.eventCount} event(s), ledgers ${phase.ledgerSpan?.first ?? "unknown"}-${phase.ledgerSpan?.last ?? "unknown"}`,
+    );
+    for (const ledger of phase.ledgers) {
+      lines.push(`  ledger ${ledger.ledger}: ${ledger.events.join(", ")}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+async function cmdTimeline(inputPath: string, jsonMode: boolean) {
+  let rawJson: string;
+  try {
+    rawJson = await readCappedReceiptInput(inputPath);
+  } catch (e) {
+    const message = e instanceof ReceiptInputTooLargeError
+      ? e.message
+      : `Cannot read ${inputPath}: ${normalizeError(e).message}`;
+    diagnostics.error("timeline-cannot-read", message);
+    process.exit(1);
+  }
+
+  let receipt;
+  try {
+    receipt = parseReceipt(rawJson);
+  } catch (e) {
+    diagnostics.error(
+      "timeline-invalid-json",
+      `Invalid JSON: ${normalizeError(e).message}`,
+    );
+    process.exit(1);
+  }
+
+  const verification = verifyReceipt(receipt);
+  const timeline = buildReceiptTimeline(receipt, verification);
+  if (!timeline) {
+    diagnostics.error(
+      "timeline-receipt-verification-failed",
+      `Receipt verification failed; refusing to emit timeline (${verification.issues.filter((issue) => issue.severity === "error").length} error(s)).`,
+    );
+    process.exit(1);
+  }
+
+  writeData(
+    jsonMode
+      ? JSON.stringify(timeline, null, 2)
+      : formatTimeline(timeline),
+  );
+}
+
 async function main() {
   const cmd = process.argv[2];
   if (!cmd) usage();
@@ -221,6 +333,22 @@ async function main() {
       const path = filteredArgs.find((a) => !a.startsWith("--"));
       if (!path) usage();
       await cmdVerify(path, jsonMode, artifactPath);
+      break;
+    }
+    case "compare": {
+      const args = process.argv.slice(3);
+      const jsonMode = args.includes("--json");
+      const paths = args.filter((a) => !a.startsWith("--"));
+      if (paths.length !== 2) usage();
+      await cmdCompare(paths[0]!, paths[1]!, jsonMode);
+      break;
+    }
+    case "timeline": {
+      const args = process.argv.slice(3);
+      const jsonMode = args.includes("--json");
+      const filteredArgs = args.filter((arg) => arg !== "--json");
+      if (filteredArgs.length !== 1) usage();
+      await cmdTimeline(filteredArgs[0]!, jsonMode);
       break;
     }
     case "redact": {

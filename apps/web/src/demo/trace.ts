@@ -12,6 +12,90 @@ export type LifecyclePhase =
   | "clear"
   | "settle";
 
+const LIFECYCLE_PHASES: ReadonlySet<string> = new Set([
+  "create_round",
+  "commit",
+  "wait_r",
+  "open_reveal",
+  "reveal_all",
+  "clear",
+  "settle",
+]);
+
+function isLifecyclePhase(value: unknown): value is LifecyclePhase {
+  return (
+    typeof value === "string" && LIFECYCLE_PHASES.has(value)
+  );
+}
+
+function tracePhases(trace: unknown): LifecyclePhase[] | null {
+  if (typeof trace !== "object" || trace === null || !("lifecycle" in trace)) {
+    return null;
+  }
+  const lifecycle = (trace as { lifecycle?: unknown }).lifecycle;
+  if (!Array.isArray(lifecycle) || lifecycle.length === 0) return null;
+  const phases: LifecyclePhase[] = [];
+  for (const entry of lifecycle) {
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !("phase" in entry) ||
+      !isLifecyclePhase((entry as { phase?: unknown }).phase)
+    ) {
+      return null;
+    }
+    phases.push((entry as { phase: LifecyclePhase }).phase);
+  }
+  return phases;
+}
+
+/** Resolve a phase only when it is present in the supplied trace lifecycle. */
+export function resolveLifecyclePhase(
+  trace: unknown,
+  value: string | null,
+): LifecyclePhase | null {
+  if (value === null || !isLifecyclePhase(value)) return null;
+  return tracePhases(trace)?.includes(value) ? value : null;
+}
+
+/** Select the active trace phase, falling back to its first valid lifecycle step. */
+export function defaultLifecyclePhase(trace: unknown): LifecyclePhase | null {
+  const lifecycle = tracePhases(trace);
+  if (!lifecycle) return null;
+  const entries = (trace as { lifecycle: Array<{ phase: LifecyclePhase; status?: string }> }).lifecycle;
+  const active = entries.find((entry) => entry.status === "active");
+  return active?.phase ?? lifecycle[0] ?? null;
+}
+
+/**
+ * Share a clean URL: keep the current public route but omit unrelated query
+ * parameters and fragments that may contain private or temporary state.
+ */
+export function createShareablePhaseUrl(
+  currentHref: string,
+  phase: LifecyclePhase,
+): string {
+  const current = new URL(currentHref);
+  const shared = new URL(current.pathname, current.origin);
+  shared.searchParams.set("phase", phase);
+  return shared.toString();
+}
+
+/** Copy feedback is returned to the caller so the UI can announce failures. */
+export async function copyShareablePhaseUrl(
+  currentHref: string,
+  phase: LifecyclePhase,
+  clipboard: Pick<Clipboard, "writeText"> | undefined,
+): Promise<boolean> {
+  try {
+    if (!clipboard) throw new Error("Clipboard API is unavailable");
+    await clipboard.writeText(createShareablePhaseUrl(currentHref, phase));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface DemoTrace {
   meta: {
     title: string;
@@ -30,6 +114,7 @@ export interface DemoTrace {
     label: string;
     detail: string;
     status: "done" | "active" | "pending";
+    timestampMs?: number;
   }>;
   bidders: Array<{
     label: string;
@@ -87,6 +172,90 @@ export interface DemoTrace {
 }
 
 export const DEMO_TRACE = GENERATED as unknown as DemoTrace;
+
+export interface LifecycleTranscriptRow {
+  phase: LifecyclePhase;
+  phaseIndex: number;
+  timestampMs?: number;
+  eventLabel: string;
+  label: string;
+  detail: string;
+  status: "done" | "active" | "pending";
+}
+
+export function buildLifecycleTranscript(
+  lifecycle: DemoTrace["lifecycle"],
+): LifecycleTranscriptRow[] {
+  const timestampLabels = new Map<number, string>();
+  let nextLabel = 1;
+  return lifecycle.map((step, phaseIndex) => {
+    const timestamp = step.timestampMs;
+    let eventLabel: string;
+    if (timestamp === undefined) {
+      eventLabel = `Phase ${String(phaseIndex + 1).padStart(2, "0")}`;
+    } else {
+      let label = timestampLabels.get(timestamp);
+      if (!label) {
+        label = `Event ${String(nextLabel++).padStart(2, "0")}`;
+        timestampLabels.set(timestamp, label);
+      }
+      eventLabel = label;
+    }
+    return {
+      phase: step.phase,
+      phaseIndex,
+      ...(timestamp === undefined ? {} : { timestampMs: timestamp }),
+      eventLabel,
+      label: step.label,
+      detail: step.detail,
+      status: step.status,
+    };
+  });
+}
+
+export interface LifecyclePlaybackState {
+  activeIndex: number;
+  playing: boolean;
+}
+
+export type LifecyclePlaybackAction =
+  | { type: "seek"; index: number }
+  | { type: "toggle" }
+  | { type: "tick" }
+  | { type: "pause" };
+
+export function reduceLifecyclePlayback(
+  state: LifecyclePlaybackState,
+  action: LifecyclePlaybackAction,
+  rowCount: number,
+): LifecyclePlaybackState {
+  if (rowCount === 0) return { activeIndex: 0, playing: false };
+  if (action.type === "pause") return { ...state, playing: false };
+  if (action.type === "seek") {
+    return {
+      activeIndex: Math.max(0, Math.min(rowCount - 1, action.index)),
+      playing: false,
+    };
+  }
+  if (action.type === "toggle") return { ...state, playing: !state.playing };
+  if (state.activeIndex >= rowCount - 1) {
+    return { ...state, playing: false };
+  }
+  return { ...state, activeIndex: state.activeIndex + 1 };
+}
+
+export function lifecycleKeyboardTarget(
+  key: string,
+  currentIndex: number,
+  rowCount: number,
+): number | undefined {
+  if (rowCount === 0) return undefined;
+  if (key === "Home") return 0;
+  if (key === "End") return rowCount - 1;
+  if (key === "ArrowDown") return Math.min(rowCount - 1, currentIndex + 1);
+  if (key === "ArrowUp") return Math.max(0, currentIndex - 1);
+  return undefined;
+}
 
 export const isTraceSettled = (trace: DemoTrace = DEMO_TRACE) =>
   trace.meta.roundStatus === "Settled";

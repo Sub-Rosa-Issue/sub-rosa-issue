@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { verifyReceipt, parseReceipt, serializeReceipt } from "@sub-rosa/sdk";
 import { MAX_RECEIPT_INPUT_BYTES } from "./input-limit.js";
@@ -239,6 +239,46 @@ test("CLI: existing receipt verification without the new flag still passes", () 
   assert.match(stdout, /Verification: PASS/);
 });
 
+test("CLI: timeline supports text and JSON for verified receipts", () => {
+  const receiptPath = resolve(DIR, "fixtures", "golden.json");
+  const cliPath = resolve(DIR, "index.ts");
+  const text = spawnSync(
+    process.execPath,
+    ["--import", "tsx", cliPath, "timeline", receiptPath],
+    { encoding: "utf8" },
+  );
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /Round 1 \(Settled\)/);
+  assert.match(text.stdout, /Events: \d+/);
+  assert.match(text.stdout, /Ledger span: \d+-\d+/);
+
+  const json = spawnSync(
+    process.execPath,
+    ["--import", "tsx", cliPath, "timeline", receiptPath, "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(json.status, 0, json.stderr);
+  const timeline = JSON.parse(json.stdout) as {
+    eventCount: number;
+    phases: Array<{ phase: string; ledgers: Array<{ events: string[] }> }>;
+  };
+  assert.ok(timeline.eventCount > 0);
+  const serializedTimeline = JSON.stringify(timeline);
+  assert.doesNotMatch(serializedTimeline, /nonce|ciphertext|auditorBlob|revealedValue|commitment/i);
+});
+
+test("CLI: rejected receipt evidence emits no timeline output", () => {
+  const receiptPath = resolve(DIR, "fixtures", "tampered-events.json");
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", resolve(DIR, "index.ts"), "timeline", receiptPath, "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /refusing to emit timeline/);
+});
+
 test("CLI: --verify-artifact-checksum with matching checksum passes", () => {
   const artifactPath = resolve(DIR, "temp-artifact-match.txt");
   const content = "hello-world-artifact";
@@ -407,4 +447,111 @@ test("CLI: verify rejects an over-limit receipt via stdin (-) without echoing co
     assert.match(stderr, /exceeds maximum size/);
     return true;
   });
+});
+
+// ── Offline receipt comparison (issue #711) ──────────────────────────────
+
+function runCompare(leftPath: string, rightPath: string, extra = "") {
+  try {
+    const stdout = execSync(
+      `node --import tsx ${resolve(DIR, "index.ts")} compare ${leftPath} ${rightPath} ${extra}`,
+      { encoding: "utf8", stdio: "pipe" },
+    );
+    return { status: 0, stdout, stderr: "" };
+  } catch (err: any) {
+    return {
+      status: err.status as number,
+      stdout: err.stdout.toString() as string,
+      stderr: err.stderr.toString() as string,
+    };
+  }
+}
+
+function writeTempReceipt(name: string, mutate: (receipt: any) => void): string {
+  const receipt = loadFixture("golden.json") as any;
+  mutate(receipt);
+  const path = resolve(DIR, name);
+  writeFileSync(path, serializeReceipt(receipt), "utf8");
+  return path;
+}
+
+test("CLI compare: timestamp-only variation is equivalent (exit 0)", () => {
+  const golden = resolve(DIR, "fixtures", "golden.json");
+  const later = writeTempReceipt("temp-compare-later.json", (r) => {
+    r.exportedAt = "2026-07-01T00:00:00.000Z";
+  });
+  try {
+    const { status, stdout } = runCompare(golden, later);
+    assert.equal(status, 0);
+    assert.match(stdout, /Comparison: EQUIVALENT/);
+    assert.match(stdout, /\[export-metadata\] exportedAt:/);
+  } finally {
+    try { unlinkSync(later); } catch {}
+  }
+});
+
+test("CLI compare: material change is changed (exit 1) with stable JSON paths", () => {
+  const golden = resolve(DIR, "fixtures", "golden.json");
+  const changed = writeTempReceipt("temp-compare-changed.json", (r) => {
+    r.winningValue = "999";
+    r.events[0].ledger += 5;
+  });
+  try {
+    const { status, stdout } = runCompare(golden, changed, "--json");
+    assert.equal(status, 1);
+    const parsed = JSON.parse(stdout);
+    assert.equal(parsed.status, "changed");
+    assert.deepEqual(
+      parsed.materialChanges.map((c: any) => `${c.category}:${c.path}`),
+      ["event-order:events[0].ledger", "outcome:winningValue"],
+    );
+    // No nonce or sealed payload from either receipt is ever printed.
+    const receipt = loadFixture("golden.json");
+    for (const entry of Object.values(receipt.bids)) {
+      if (entry.nonce) assert.ok(!stdout.includes(entry.nonce));
+      if (entry.evidence.ciphertext) assert.ok(!stdout.includes(entry.evidence.ciphertext));
+      if (entry.evidence.auditorBlob) assert.ok(!stdout.includes(entry.evidence.auditorBlob));
+    }
+  } finally {
+    try { unlinkSync(changed); } catch {}
+  }
+});
+
+test("CLI compare: invalid receipt is rejected (exit 2) before comparing", () => {
+  const golden = resolve(DIR, "fixtures", "golden.json");
+  const tampered = resolve(DIR, "fixtures", "tampered-winner.json");
+  const { status, stdout } = runCompare(golden, tampered, "--json");
+  assert.equal(status, 2);
+  const parsed = JSON.parse(stdout);
+  assert.equal(parsed.status, "rejected");
+  assert.deepEqual(parsed.materialChanges, []);
+  assert.ok(parsed.rejections.some((r: any) => r.side === "right" && r.code === "winner_mismatch"));
+});
+
+test("CLI compare: different round is rejected (exit 2)", () => {
+  const golden = resolve(DIR, "fixtures", "golden.json");
+  const otherRound = writeTempReceipt("temp-compare-round2.json", (r) => {
+    r.roundId = "2";
+    for (const event of r.events) event.roundId = "2";
+  });
+  try {
+    const { status, stdout } = runCompare(golden, otherRound);
+    assert.equal(status, 2);
+    assert.match(stdout, /Comparison: REJECTED/);
+    assert.match(stdout, /roundId/);
+  } finally {
+    try { unlinkSync(otherRound); } catch {}
+  }
+});
+
+test("CLI compare: runs offline with no RPC environment configured", () => {
+  // Compare must not need CONTRACT_ID/RPC_URL or any network access: the
+  // golden fixture against itself succeeds with a bare environment.
+  const golden = resolve(DIR, "fixtures", "golden.json");
+  const stdout = execSync(
+    `node --import tsx ${resolve(DIR, "index.ts")} compare ${golden} ${golden}`,
+    { encoding: "utf8", env: { PATH: process.env.PATH } },
+  );
+  assert.match(stdout, /Comparison: EQUIVALENT/);
+  assert.match(stdout, /Receipts are identical/);
 });

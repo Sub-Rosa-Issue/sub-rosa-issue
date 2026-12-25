@@ -12,6 +12,12 @@ const diagnostics = createLogger("packages.sdk.scripts.mainnet-ready");
 //   pnpm mainnet:ready -- --strict
 //   pnpm mainnet:ready -- --fixture packages/sdk/fixtures/mainnet-readiness.json
 //   pnpm mainnet:ready -- --with-balances
+//   pnpm mainnet:ready -- --compare before.json after.json [--json] [--fail-on-regression]
+//
+// `--compare` is offline: it evaluates two saved fixtures with the current
+// readiness rules and reports what changed. It never reads the network, builds
+// a transaction or loads a key. Exit 0 normally, 1 with --fail-on-regression
+// when the later run is worse, 2 when an input cannot be read.
 //
 // Never needs a secret key: the client is read-only and every account input is
 // a public key.
@@ -22,6 +28,11 @@ import {
   loadMainnetReadinessFixture,
   loadMainnetManifest,
 } from "../src/mainnet-manifest.js";
+import {
+  compareReadinessFixtures,
+  formatReadinessDiff,
+  formatReadinessDiffJson,
+} from "../src/readiness-diff.js";
 import {
   defaultMainnetReadinessInput,
   formatReadinessReport,
@@ -43,7 +54,47 @@ function argValue(flag: string): string | undefined {
   return next !== undefined && !next.startsWith("--") ? next : undefined;
 }
 
+/** The two values that follow `--compare`, or undefined when not both given. */
+function compareArgs(): [string, string] | undefined {
+  const index = process.argv.indexOf("--compare");
+  if (index === -1) return undefined;
+  const [before, after] = process.argv.slice(index + 1, index + 3);
+  if (!before || !after || before.startsWith("--") || after.startsWith("--")) {
+    throw new Error("--compare needs two fixture paths: --compare <before.json> <after.json>");
+  }
+  return [before, after];
+}
+
+async function runCompare([beforePath, afterPath]: [string, string]): Promise<void> {
+  const loaded = loadMainnetManifest(hasFlag("--manifest") ? argValue("--manifest") : undefined);
+  const before = loadMainnetReadinessFixture(beforePath);
+  const after = loadMainnetReadinessFixture(afterPath);
+  const diff = await compareReadinessFixtures(
+    loaded.manifest,
+    before.fixture,
+    after.fixture,
+    { before: beforePath, after: afterPath },
+  );
+  // The report itself is the output, so it goes to stdout verbatim.
+  process.stdout.write(
+    hasFlag("--json") ? formatReadinessDiffJson(diff) : `${formatReadinessDiff(diff)}\n`,
+  );
+  if (diff.regression && hasFlag("--fail-on-regression")) process.exitCode = 1;
+}
+
 async function main() {
+  let compare: [string, string] | undefined;
+  try {
+    compare = compareArgs();
+    if (compare) {
+      await runCompare(compare);
+      return;
+    }
+  } catch (err) {
+    diagnostics.error("readiness-compare-failed", normalizeError(err));
+    process.exit(2);
+  }
+
   const dryRun =
     process.argv.includes("--dry-run") || process.env.MAINNET_DRY_RUN === "1";
   const withBalances = process.argv.includes("--with-balances");

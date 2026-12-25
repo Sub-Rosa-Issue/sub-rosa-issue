@@ -28,6 +28,20 @@ JSON output includes `valid`, `receiptId`, `roundId`, `checkedAt`, `errors`, and
 files, oversized inputs, malformed input, and usage errors exit with code 1. Warnings alone do not
 make an otherwise valid receipt fail.
 
+## Public event timeline
+
+Project an ordered timeline only after the receipt passes offline verification:
+
+```sh
+pnpm --filter @sub-rosa/receipt-cli receipt timeline src/fixtures/golden.json
+pnpm --filter @sub-rosa/receipt-cli receipt timeline src/fixtures/golden.json --json
+```
+
+The timeline groups event names by lifecycle phase and ledger, and includes
+event counts and ledger spans. It preserves receipt source order for repeated
+events and deliberately omits event payloads, bidder values, nonces, and
+encrypted evidence. Invalid receipts fail without emitting a timeline.
+
 Pass `-` instead of a file path to read receipt JSON from `stdin`. Both file and
 `stdin` receipt inputs are capped at `1048576` bytes (1 MiB) before parsing;
 oversized inputs fail with exit code 1 and a concise message without echoing

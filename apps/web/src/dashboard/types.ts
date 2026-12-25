@@ -30,6 +30,33 @@ export interface BidderProgress {
   bidUsdc: number | null;
 }
 
+export type BidderMilestone = "committed" | "revealed" | "settled";
+
+/** Network + contract + round a bidder comparison is scoped to. */
+export interface BidderRoundIdentity {
+  network: string;
+  contractId: string;
+  roundId: number;
+}
+
+export interface BidderParticipationChange {
+  address: string;
+  label?: string;
+  /** True when the bidder was absent from the previous snapshot. */
+  isNew: boolean;
+  /** Milestones that flipped from false to true since the previous snapshot. */
+  milestones: BidderMilestone[];
+}
+
+export interface BidderParticipationChanges {
+  /** Bidders with at least one newly completed milestone. */
+  changedBidders: number;
+  /** How many bidders newly completed each milestone. */
+  counts: Record<BidderMilestone, number>;
+  /** Changes in current snapshot order, so rows never jump. */
+  changes: BidderParticipationChange[];
+}
+
 export interface DashboardData {
   meta: {
     contractId: string;

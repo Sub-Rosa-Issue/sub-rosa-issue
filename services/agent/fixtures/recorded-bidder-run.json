@@ -1,0 +1,76 @@
+{
+  "version": "subrosa-bidder-run/v1",
+  "runId": "run-2026-06-01-agent-alpha",
+  "bidder": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  "roundId": 7,
+  "recordedAt": "2026-06-01T17:00:00.000Z",
+  "sessionSecret": "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "inputs": {
+    "itemRef": "sub-rosa://grant/42",
+    "attributes": { "quality": 80, "demand": 60, "scarcity": 40, "risk": 20 }
+  },
+  "artifacts": {
+    "auditorBlob": "deadbeef",
+    "ciphertext": "-----BEGIN AGE ENCRYPTED FILE-----"
+  },
+  "stages": [
+    {
+      "stage": "mandate",
+      "status": "completed",
+      "at": "2026-06-01T17:00:00.100Z",
+      "details": {
+        "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+        "principal": "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "maxBidUsdc": 200,
+        "maxEscrowUsdc": 200,
+        "maxAppraisalSpendUsdc": 1,
+        "sessionSecret": "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "attributes": { "quality": 80 }
+      }
+    },
+    {
+      "stage": "round",
+      "status": "completed",
+      "at": "2026-06-01T17:00:00.200Z",
+      "details": {
+        "roundId": 7,
+        "revealRound": 123,
+        "status": "Open",
+        "auditorBlob": "deadbeef"
+      }
+    },
+    {
+      "stage": "appraisal",
+      "status": "completed",
+      "at": "2026-06-01T17:00:00.300Z",
+      "details": {
+        "model": "subrosa-appraisal/v1",
+        "fairValue": 121.42,
+        "suggestedMaxBid": 115.35,
+        "confidence": 1,
+        "inputsHash": "ebbf2b155420d547f8630be982a1f87a11ab0bc3b183cbf57a1c1281779b3c14",
+        "itemRef": "sub-rosa://grant/42",
+        "attributes": { "quality": 80 }
+      }
+    },
+    {
+      "stage": "seal",
+      "status": "completed",
+      "at": "2026-06-01T17:00:00.400Z",
+      "details": {
+        "sealRound": 123,
+        "ciphertext": "-----BEGIN AGE ENCRYPTED FILE-----",
+        "nonce": "00112233445566778899aabbccddeeff"
+      }
+    },
+    {
+      "stage": "commit",
+      "status": "completed",
+      "at": "2026-06-01T17:00:00.500Z",
+      "details": {
+        "txHash": "a1b2c3d4e5f6789012345678901234567890abcd",
+        "outcome": "committed"
+      }
+    }
+  ]
+}

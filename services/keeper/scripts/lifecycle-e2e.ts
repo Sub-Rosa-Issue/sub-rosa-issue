@@ -173,6 +173,8 @@ async function main() {
   async function commitBid(secret: string, value: bigint, escrow: bigint, who: string) {
     const nonce = generateNonce();
     const sealed = await sealBid({
+      contractId,
+      bidderId: Keypair.fromSecret(secret).publicKey(),
       value, nonce, round: revealRound, revealRound, client: drand,
       identity: new TextEncoder().encode(`bidder:${who}`),
       auditorPublicKey: auditor.publicKey,

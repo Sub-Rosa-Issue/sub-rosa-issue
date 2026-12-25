@@ -29,7 +29,7 @@ import {
 } from "@sub-rosa/round-bindings/event-snapshot";
 import { toHex } from "@sub-rosa/tlock";
 import type { SealedBid } from "@sub-rosa/tlock";
-import type { RoundReceipt } from "./receipt.js";
+import type { RoundReceipt, RoundReceiptEvent } from "./receipt.js";
 import { assertSealedBid } from "./encrypted-blob.js";
 import type { SealedBidBinding } from "./encrypted-blob.js";
 import { networkFingerprint } from "./receipt.js";
@@ -54,11 +54,16 @@ import {
   SubRosaEscrowConservationError,
   SubRosaMissingReturnValueError,
   SubRosaNetworkMismatchError,
+  SubRosaPaginationError,
   SubRosaAssetValidationError,
   SubRosaSubmitError,
   SubRosaTimeoutError,
   SubRosaTransactionError,
 } from "./errors.js";
+import {
+  formatSubRosaError,
+  type PublicDiagnostic,
+} from "./diagnostics.js";
 import { normalizeRoundId, normalizeSorobanContractId } from "./ids.js";
 import {
   assertEndpointTransportSecurity,
@@ -129,25 +134,11 @@ export interface SubRosaClientConfig {
    * @internal Testing hook: inject a mock Soroban RPC server for simulation.
    */
   _server?: rpc.Server;
+  /** Passkey session every commit from this client is bound to. */
+  session?: PasskeySessionBinding;
 }
 
 export type ClearingRuleTag = ClearingRule["tag"];
-
-/**
- * The contract's `RoundAssetConfig` (contracts/round/src/types.rs).
- *
- * Declared here rather than imported because the generated bindings in this
- * tree predate the `asset_config` argument on `create_round`; the shape mirrors
- * the Rust struct exactly. Once the bindings are regenerated this type and the
- * accompanying cast at the call site can both be dropped.
- */
-interface RoundAssetConfig {
-  asset_type: string;
-  contract_id: string;
-  code: string;
-  decimals: number;
-  issuer: string;
-}
 
 export interface CreateRoundParams {
   /** sha256 (or any opaque 32-byte ref) of the off-chain item description. */
@@ -176,6 +167,10 @@ export interface CommitParams {
   escrow: bigint;
   /** Bidder address. Default: the configured signer's public key. */
   bidder?: string;
+  /** Passkey session for this commit. Default: the client's `session`. */
+  session?: PasskeySessionBinding;
+  /** Value, nonce and Drand round the seal was made from, checked before submit. */
+  binding?: SealedBidBinding;
   /**
    * Drand round the seal was encrypted to. Must equal the round's stored
    * `reveal_round` — the contract rejects mismatched seals before locking
@@ -304,6 +299,15 @@ export class SubRosaClient {
   /** The configured passkey session binding, if any. */
   get session(): PasskeySessionBinding | undefined {
     return this.#session;
+  }
+
+  /**
+   * Format an error from any client flow (preflight failure, submission,
+   * configuration, or transport) into one public diagnostic shape. Equivalent
+   * to the exported `formatSubRosaError` helper and safe to serialize.
+   */
+  formatError(error: unknown): PublicDiagnostic {
+    return formatSubRosaError(error);
   }
 
   #requireSource(role: string): string {
@@ -513,6 +517,15 @@ export class SubRosaClient {
   }
 
   async commit(params: CommitParams): Promise<void> {
+    const session = params.session ?? this.#session;
+    if (session) {
+      validatePasskeySession(session, {
+        contractId: this.contractId,
+        networkPassphrase: this.networkPassphrase,
+        account: params.bidder ?? this.#source,
+      });
+    }
+
     // Gate the seal before submitting. Size/encoding defects surface here
     // instead of as an on-chain PayloadTooLarge revert, and — when the caller
     // passes the value/nonce/round it sealed from — a blob whose commitment
@@ -615,10 +628,14 @@ export class SubRosaClient {
       ) {
         throw error;
       }
+      const classified = classifyPreflightBuildError(operation, error);
+      // Keep the thrown preflight error, and make the diagnostic available
+      // through the same formatter used by the submission flow.
       return {
         ok: false,
         operation,
-        error: classifyPreflightBuildError(operation, error),
+        error: classified,
+        diagnostic: this.formatError(classified),
       };
     }
   }

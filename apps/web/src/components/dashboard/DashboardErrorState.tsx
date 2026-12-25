@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Sub Rosa contributors
 export function DashboardErrorState({
   error,
+  retrying = false,
   onRetry,
 }: {
   error: string;
+  retrying?: boolean;
   onRetry: () => void;
 }) {
   return (
@@ -29,7 +31,7 @@ export function DashboardErrorState({
       <h2>Failed to Load Dashboard</h2>
       <p className="dashboard-error-message">{error}</p>
       <button type="button" className="primary-action" onClick={onRetry}>
-        Retry
+        {retrying ? "Retrying..." : "Retry"}
       </button>
     </div>
   );

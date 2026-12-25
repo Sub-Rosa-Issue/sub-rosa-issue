@@ -1,6 +1,5 @@
 import { normalizeError } from "@sub-rosa/logging/errors";
 import { createLogger } from '@sub-rosa/logging';
-import { assertUsdcSetupGuard } from '@sub-rosa/sdk/asset-config';
 const diagnostics = createLogger("services.keeper.scripts.usdc-setup");
 // USDC asset provisioning (classic operations via Horizon).
 //
@@ -25,6 +24,7 @@ const HORIZON_URL =
 const NETWORK = process.env.NETWORK_PASSPHRASE ?? Networks.TESTNET;
 const ASSET_CODE = process.env.ASSET_CODE ?? "USDC";
 const MINT_AMOUNT = process.env.MINT_AMOUNT ?? "1000"; // whole USDC per bidder
+const USDC_DECIMALS = 7;
 
 const reqEnv = (n: string): string => {
   const v = process.env[n];
@@ -32,22 +32,52 @@ const reqEnv = (n: string): string => {
   return v;
 };
 
+/**
+ * Refuse mainnet, and refuse a SAC contract id or decimals that do not belong
+ * to this issuer's asset. The id is derived locally; both are optional because
+ * lifecycle-e2e.sh runs this script before it deploys the SAC.
+ */
+function assertUsdcSetupGuard(params: {
+  networkPassphrase: string;
+  issuerPublicKey: string;
+  sacContractId?: string;
+  decimals?: number;
+}): void {
+  if (params.networkPassphrase === Networks.PUBLIC) {
+    throw new Error("refusing to run USDC setup on mainnet");
+  }
+  const expected = new Asset(ASSET_CODE, params.issuerPublicKey).contractId(
+    params.networkPassphrase,
+  );
+  if (params.sacContractId && params.sacContractId !== expected) {
+    throw new Error(
+      `SAC contract id mismatch: got ${params.sacContractId}, expected ${expected}`,
+    );
+  }
+  if (params.decimals !== undefined && params.decimals !== USDC_DECIMALS) {
+    throw new Error(
+      `decimals mismatch: got ${params.decimals}, expected ${USDC_DECIMALS}`,
+    );
+  }
+}
+
 async function main() {
-  // Refuse mainnet or a SAC contract/decimals mismatch before any tx is built.
+  const issuerKp = Keypair.fromSecret(reqEnv("ISSUER_SECRET"));
+  // Checked before any transaction is built.
   assertUsdcSetupGuard({
     networkPassphrase: NETWORK,
+    issuerPublicKey: issuerKp.publicKey(),
     sacContractId: process.env.USDK_SAC_CONTRACT_ID,
     decimals: process.env.USDK_DECIMALS
       ? Number(process.env.USDK_DECIMALS)
       : undefined,
   });
 
-  const issuerKp = Keypair.fromSecret(reqEnv("ISSUER_SECRET"));
   const operatorKp = Keypair.fromSecret(reqEnv("OPERATOR_SECRET"));
   const bidder1Kp = Keypair.fromSecret(reqEnv("BIDDER1_SECRET"));
   const bidder2Kp = Keypair.fromSecret(reqEnv("BIDDER2_SECRET"));
 
-  const server = new Horizon.Server(NORIZON_URL);
+  const server = new Horizon.Server(HORIZON_URL);
   const asset = new Asset(ASSET_CODE, issuerKp.publicKey());
 
   async function submit(sourceKp: Keypair, op: xdr.Operation) {

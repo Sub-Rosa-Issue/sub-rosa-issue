@@ -13,14 +13,22 @@ import { MandateCapLab } from "../components/MandateCapLab";
 import { ObserverView } from "../components/ObserverView";
 import { OutcomePanel } from "../components/OutcomePanel";
 import { SettlementRail } from "../components/SettlementRail";
+import { LiveSettlementCard } from "../components/dashboard/LiveSettlementCard";
+import { TraceComparePanel } from "../components/TraceComparePanel";
 import type { UseCase, UseCaseId } from "../config/useCases";
 import { USE_CASES } from "../config/useCases";
-import { DEMO_TRACE } from "../demo/trace";
+import {
+  copyShareablePhaseUrl,
+  DEMO_TRACE,
+  type LifecyclePhase,
+} from "../demo/trace";
+import { useDemoPhaseNavigation } from "../demo/useDemoPhaseNavigation";
 import { transactionStatusAnnouncement } from "../lib/transaction-status";
 import { motionEnabled } from "../lib/reduced-motion";
 import {
   COMMIT_DURATION_PRESETS,
   CONTRACT_ID,
+  NETWORK,
   DEFAULT_COMMIT_DURATION_SECONDS,
   DEFAULT_ROUND_ID,
   formatDemoAmount,
@@ -38,7 +46,7 @@ import { LOGO_SRC } from "../lib/chain";
 import { ConfettiBurst } from "../ui/Confetti";
 import { CountUp } from "../ui/CountUp";
 
-type DemoMode = "live" | "evidence";
+type DemoMode = "live" | "evidence" | "compare";
 
 function FlowSteps({
   address,
@@ -709,6 +717,13 @@ function LivePanel({
         })()
       ) : null}
 
+      <LiveSettlementCard
+        key={NETWORK + ":" + String(roundId)}
+        live={live}
+        network={NETWORK}
+        roundId={roundId == null ? null : roundId.toString()}
+      />
+
       <section className="live-state">
         <div>
           <span>Status</span>
@@ -818,7 +833,17 @@ function ComparisonMini({ useCase, committed }: { useCase: UseCase; committed: b
   );
 }
 
-function EvidencePanel({ errorCode }: { errorCode?: string }) {
+function EvidencePanel({
+  errorCode,
+  phase,
+  onSelectPhase,
+}: {
+  errorCode?: string;
+  phase: LifecyclePhase | null;
+  onSelectPhase: (phase: LifecyclePhase) => void;
+}) {
+  const [copyFeedback, setCopyFeedback] = useState("");
+
   if (errorCode) {
     return (
       <div className="evidence-stack">
@@ -832,12 +857,51 @@ function EvidencePanel({ errorCode }: { errorCode?: string }) {
     );
   }
 
+  const copyPhaseLink = async () => {
+    const copied = await copyShareablePhaseUrl(
+      window.location.href,
+      phase ?? DEMO_TRACE.lifecycle[0]!.phase,
+      navigator.clipboard,
+    );
+    setCopyFeedback(
+      copied
+        ? "Phase link copied."
+        : "Could not copy the phase link. Check clipboard permissions and try again.",
+    );
+  };
+
   return (
     <div className="evidence-stack">
       <p className="evidence-intro">
         Recorded testnet proof from <code>pnpm agents:e2e</code>. Scroll for lifecycle, attack
         demo, agents, and auditor tools.
       </p>
+      <section className="demo-phase-timeline" aria-label="Recorded lifecycle phases">
+        <header className="panel-head">
+          <p className="eyebrow">Shareable walkthrough</p>
+          <h2>Choose a recorded phase</h2>
+        </header>
+        <ol>
+          {DEMO_TRACE.lifecycle.map((entry) => (
+            <li
+              key={entry.phase}
+              aria-current={entry.phase === phase ? "step" : undefined}
+            >
+              <button
+                type="button"
+                onClick={() => onSelectPhase(entry.phase)}
+              >
+                {entry.label}
+              </button>
+              <p>{entry.detail}</p>
+            </li>
+          ))}
+        </ol>
+        <button type="button" className="ghost-action" onClick={() => void copyPhaseLink()}>
+          Copy phase link
+        </button>
+        <p role="status" aria-live="polite">{copyFeedback}</p>
+      </section>
       <MainnetProofCard />
       <LifecycleView status={DEMO_TRACE.meta.roundStatus as RoundStatus} />
       <AttackDemo />
@@ -865,12 +929,18 @@ export function DemoPage({
   const [confettiTick, setConfettiTick] = useState(0);
   const session = useRoundSession(active);
   const traceHealth = useTraceHealth();
+  const phaseNavigation = useDemoPhaseNavigation(DEMO_TRACE, traceHealth.ok);
+  useEffect(() => {
+    if (phaseNavigation.fromUrl) setMode("evidence");
+  }, [phaseNavigation.fromUrl, phaseNavigation.phase]);
   const sidebarDrand =
-    mode === "evidence"
-      ? { mode: "proof" as const, targetRound: DEMO_TRACE.meta.revealRound }
-      : session.roundId != null
-        ? { mode: "live-round" as const, targetRound: session.targetRound }
-        : { mode: "idle" as const, targetRound: null };
+    mode === "compare"
+      ? { mode: "idle" as const, targetRound: null }
+      : mode === "evidence"
+        ? { mode: "proof" as const, targetRound: DEMO_TRACE.meta.revealRound }
+        : session.roundId != null
+          ? { mode: "live-round" as const, targetRound: session.targetRound }
+          : { mode: "idle" as const, targetRound: null };
 
   return (
     <div className="app-page">
@@ -904,6 +974,18 @@ export function DemoPage({
                 <motion.span layoutId="mode-pill" className="mode-pill" />
               ) : null}
               Evidence
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "compare"}
+              className={mode === "compare" ? "active" : ""}
+              onClick={() => setMode("compare")}
+            >
+              {mode === "compare" ? (
+                <motion.span layoutId="mode-pill" className="mode-pill" />
+              ) : null}
+              Compare
             </button>
           </div>
 
@@ -944,8 +1026,17 @@ export function DemoPage({
                   onCelebrate={() => setConfettiTick((t) => t + 1)}
                   traceHealthy={traceHealth.ok}
                 />
+              ) : mode === "evidence" ? (
+                <EvidencePanel
+                  errorCode={traceHealth.ok ? undefined : traceHealth.errorCode}
+                  phase={phaseNavigation.phase}
+                  onSelectPhase={(phase) => {
+                    phaseNavigation.selectPhase(phase);
+                    setMode("evidence");
+                  }}
+                />
               ) : (
-                <EvidencePanel errorCode={traceHealth.ok ? undefined : traceHealth.errorCode} />
+                <TraceComparePanel />
               )}
             </motion.section>
           </AnimatePresence>
