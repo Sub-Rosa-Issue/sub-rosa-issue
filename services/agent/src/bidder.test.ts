@@ -50,6 +50,7 @@ import {
 } from "./bidder.js";
 import type { Round } from "@sub-rosa/sdk";
 import { APPRAISAL_MODEL } from "@sub-rosa/appraisal-api";
+import { createAppraisalLatencyReducer, summarizeAppraisalLatency } from "./bidder.js";
 
 function bidderFixture() {
   const { clock } = createFakeTime(1_700_000_000_000);
@@ -248,4 +249,24 @@ test("SDK commit failure reports failed with the SDK error code and never commit
   f.config.onCommitStatus = (o) => seen.push({ status: o.status, ...(o.status === "failed" ? { code: o.code } : {}) });
   await assert.rejects(runBidderAgent(f.config, f.deps), /contract rejected/);
   assert.deepEqual(seen, [{ status: "pending" }, { status: "failed", code: "SubRosaPreflightError#7" }]);
+});
+
+test("appraisal latency reducer handles overlap, timeouts and incomplete records", () => {
+  const summary = summarizeAppraisalLatency([
+    { status: "completed", durationMs: 75 },
+    { status: "completed", durationMs: 125 },
+    { status: "timeout", durationMs: 3000 },
+    { status: "failed", durationMs: 600 },
+  ]);
+  assert.equal(summary.completed, 2);
+  assert.equal(summary.incomplete, 2);
+  assert.equal(summary.timeouts, 1);
+  assert.deepEqual(summary.durationRangesMs, {
+    "<100": 1, "100-499": 1, "500-999": 1, "1000-2499": 0, ">=2500": 1,
+  });
+  const bounded = createAppraisalLatencyReducer(2);
+  bounded.record({ status: "completed", durationMs: 10 });
+  bounded.record({ status: "completed", durationMs: 20 });
+  bounded.record({ status: "completed", durationMs: 30 });
+  assert.equal(bounded.summarize().samples, 2);
 });

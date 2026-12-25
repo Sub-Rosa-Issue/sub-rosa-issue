@@ -40,6 +40,22 @@ export interface UseDashboardDataResult {
   /** Age of `data` in ms, or null when there is no usable timestamp. */
   ageMs: number | null;
   refetch: () => void;
+  unavailable: boolean;
+  malformed: boolean;
+}
+
+export interface DashboardSelection {
+  roundId?: number;
+  network?: string;
+  contractId?: string;
+}
+
+export interface DashboardSelectionValidation {
+  valid: boolean;
+  malformed: boolean;
+  unavailable: boolean;
+  selection: DashboardSelection;
+  message: string | null;
 }
 
 /**
@@ -66,21 +82,7 @@ export function isStale(fetchedAt: string | null | undefined, nowMs: number): bo
   return nowMs - fetchedTime > STALE_THRESHOLD_MS;
 }
 
-/** Age of data fetched at `fetchedAt`, or null when the timestamp is unusable. */
-export function dataAgeMs(fetchedAt: string, nowMs: number): number | null {
-  const fetchedTime = Date.parse(fetchedAt);
-  // A server clock slightly ahead of ours must not produce a negative age.
-  return Number.isFinite(fetchedTime) ? Math.max(0, nowMs - fetchedTime) : null;
-}
-
-export interface UseDashboardDataOptions {
-  /** Explicit endpoint override. Defaults to VITE_DASHBOARD_ENDPOINT. */
-  endpoint?: string | null;
-}
-
-export function useDashboardData(
-  options: UseDashboardDataOptions = {},
-): UseDashboardDataResult {
+export function useDashboardData(selection?: DashboardSelection): UseDashboardDataResult {
   const { clock, scheduler } = useTime();
   const configuredEndpoint = import.meta.env?.VITE_DASHBOARD_ENDPOINT as
     | string
@@ -90,7 +92,7 @@ export function useDashboardData(
       ? configuredEndpoint
       : (options.endpoint ?? undefined);
   const useFixture = !endpoint?.trim();
-  const source = useFixture ? "fixture" : "live";
+  const activeRequest = useRef<AbortController | null>(null);
 
   const [state, setState] = useState<
     Omit<UseDashboardDataResult, "snapshot" | "freshness" | "source" | "ageMs" | "refetch">
@@ -99,6 +101,8 @@ export function useDashboardData(
     loading: true,
     error: null,
     stale: false,
+    unavailable: false,
+    malformed: false,
   }));
   const [ageNowMs, setAgeNowMs] = useState(() => clock.nowMs());
   const latestData = useRef<DashboardData | null>(null);
@@ -115,14 +119,23 @@ export function useDashboardData(
         loading: false,
         error: null,
         stale: isStale(DASHBOARD_FIXTURE.meta.fetchedAt, clock.nowMs()),
+        unavailable: Boolean(selection?.roundId && selection.roundId !== DASHBOARD_FIXTURE.meta.roundId),
+        malformed: false,
       }));
       return;
     }
 
-    setState((s) => ({ ...s, loading: true }));
+    setState((s) => ({ ...s, loading: true, error: null, unavailable: false, malformed: false }));
 
     try {
-      const response = await fetch(endpoint!);
+      activeRequest.current?.abort();
+      const controller = new AbortController();
+      activeRequest.current = controller;
+      const url = new URL(endpoint!);
+      if (selection?.roundId) url.searchParams.set("round", String(selection.roundId));
+      if (selection?.network) url.searchParams.set("network", selection.network);
+      if (selection?.contractId) url.searchParams.set("contract", selection.contractId);
+      const response = await fetch(url.toString(), { signal: controller.signal });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
@@ -145,17 +158,21 @@ export function useDashboardData(
         loading: false,
         error: null,
         stale: isStale(json.meta.fetchedAt, clock.nowMs()),
+        unavailable: Boolean(selection?.roundId && json.meta.roundId !== selection.roundId),
+        malformed: false,
       }));
     } catch (e) {
-      if (request !== latestRequest.current) return;
+      if (e instanceof DOMException && e.name === "AbortError") return;
       const message = publicErrorMessage(e);
       setState((s) => ({
         ...s,
         loading: false,
         error: `Failed to fetch dashboard data: ${message}`,
+        unavailable: false,
+        malformed: false,
       }));
     }
-  }, [endpoint, useFixture, clock]);
+  }, [endpoint, useFixture, clock, selection?.roundId, selection?.network, selection?.contractId]);
 
   useEffect(() => {
     // Establish the scope from a direct response, never from a peer.

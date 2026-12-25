@@ -87,3 +87,23 @@ export interface DashboardData {
     note: string;
   } | null;
 }
+
+export type DashboardSection =
+  | "round-status"
+  | "keeper-status"
+  | "bidder-progress"
+  | "settlement";
+
+export interface PublicRoundSelection {
+  roundId: number;
+  network: string;
+  contractId: string;
+  section?: DashboardSection;
+  focus?: string;
+}
+
+export interface RecentRoundContext {
+  roundId: number;
+  section: DashboardSection;
+  focus?: string;
+}

@@ -12,6 +12,8 @@ import {
   parseLeaseMs,
 } from "./store.js";
 
+const TEST_STORE_PATH = path.join(process.cwd(), ".test-keeper-store.json");
+
 describe("KeeperStore", () => {
   const TEST_STORE_PATH = path.join(process.cwd(), ".test-keeper-store.json");
 
@@ -180,6 +182,37 @@ it("captures store diagnostics through an injected logger", () => {
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }
+});
+
+describe("KeeperStore completed archive", () => {
+  it("exports only terminal entries with stable equal-time ordering and resumable cursor", () => {
+    if (fs.existsSync(TEST_STORE_PATH)) fs.unlinkSync(TEST_STORE_PATH);
+    const clock = new FakeClock(2_000_000);
+    const store = new KeeperStore(TEST_STORE_PATH, undefined, clock);
+    store.addRound(9n, {
+      lastStatus: "Settled", queueStatus: "terminal", completedAtMs: 1000,
+      contractId: "C1", network: "test", outcome: "Settled",
+    });
+    store.addRound(2n, {
+      lastStatus: "Voided", queueStatus: "terminal", completedAtMs: 1000,
+      contractId: "C1", network: "test", outcome: "Voided",
+    });
+    store.addRound(3n, {
+      lastStatus: "Open", queueStatus: "queued", contractId: "C1", network: "test",
+    });
+    const first = store.exportCompleted({ cutoffMs: 2000, limit: 1, contractId: "C1", network: "test" });
+    assert.deepEqual(first.records.map((r) => r.roundId), ["2"]);
+    assert.ok(first.nextCursor);
+    assert.equal(first.complete, false);
+    const second = store.exportCompleted({
+      cutoffMs: 2000, limit: 1, cursor: first.nextCursor!,
+      contractId: "C1", network: "test",
+    });
+    assert.deepEqual(second.records.map((r) => r.roundId), ["9"]);
+    assert.equal(second.complete, true);
+    assert.equal(second.records.some((r) => JSON.stringify(r).includes(TEST_STORE_PATH)), false);
+    if (fs.existsSync(TEST_STORE_PATH)) fs.unlinkSync(TEST_STORE_PATH);
+  });
 });
 
 describe("KeeperStore round leases", () => {

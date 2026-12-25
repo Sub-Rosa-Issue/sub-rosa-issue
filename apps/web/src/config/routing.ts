@@ -10,7 +10,7 @@ export interface RouteState {
 }
 
 export function routeFromHash(): RouteState {
-  const hash = window.location.hash.replace(/^#\/?/, "");
+  const hash = window.location.hash.replace(/^#\/?/, "").split("?")[0];
   if (!hash || hash === "landing") {
     return { page: "landing", useCase: "auction" };
   }

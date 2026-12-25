@@ -1,21 +1,8 @@
 // Copyright (c) 2026 Sub Rosa contributors
 import { useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import {
-  buildDashboardSnapshot,
-  buildDashboardSummary,
-  dashboardSummaryKey,
-  serializeDashboardSummary,
-  serializeDashboardSummaryForDownload,
-  type DashboardSummary,
-} from "../dashboard/snapshot";
-import {
-  DashboardSnapshotImportError,
-  readDashboardSnapshotFile,
-} from "../dashboard/snapshot-import";
-import type { DashboardData } from "../dashboard/types";
-import { isStale, useDashboardData } from "../hooks/useDashboardData";
-import { useTime } from "../lib/time";
+import { useEffect, useMemo, useState } from "react";
+import { useDashboardData } from "../hooks/useDashboardData";
 import { LOGO_SRC } from "../lib/chain";
 import { formatAge } from "../lib/format";
 import {
@@ -27,6 +14,10 @@ import {
   DashboardErrorState,
   FreshnessBreakdown,
 } from "../components/dashboard";
+import { parseDashboardSelection, serializeDashboardSelection } from "../dashboard/selection";
+import { clearRecentRounds, readRecentRounds, rememberRecentRound } from "../dashboard/recent-rounds";
+import type { DashboardSection, PublicRoundSelection, RecentRoundContext } from "../dashboard/types";
+import { configuredNetworkPassphrase, publicEnv } from "../lib/config";
 
 function BannerIcon() {
   return (
@@ -177,87 +168,74 @@ function DashboardSummaryPreview({
 
 export function DashboardPage({ goHome }: { goHome: () => void }) {
   const reduce = useReducedMotion();
-  const live = useDashboardData();
-  const { refetch } = live;
-  const { clock } = useTime();
-  // A recorded snapshot only replaces what this page shows. The live hook keeps
-  // running, so its cross-tab polling lease is unaffected.
-  const [recorded, setRecorded] = useState<DashboardData | null>(null);
-  const inspecting = recorded !== null;
-  const recordedSnapshot = useMemo(
-    () =>
-      recorded &&
-      // Projected from the recorded status alone: the live drand clock must not
-      // turn sealed data into revealed data.
-      buildDashboardSnapshot(
-        recorded,
-        false,
-        isStale(recorded.meta.fetchedAt, clock.nowMs()),
-        null,
-      ),
-    [recorded, clock],
+  const env = publicEnv();
+  const configuredNetwork = configuredNetworkPassphrase(env);
+  const configuredContract = env.VITE_CONTRACT_ID?.trim();
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const onHash = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const parsed = useMemo(
+    () => parseDashboardSelection(hash, configuredNetwork, configuredContract),
+    [hash, configuredNetwork, configuredContract],
   );
-  const data = recorded ?? live.data;
-  const loading = !inspecting && live.loading;
-  const error = inspecting ? null : live.error;
-  const snapshot = recordedSnapshot ?? live.snapshot;
-  const freshness = inspecting ? null : live.freshness;
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<DashboardSnapshotImportError | null>(
-    null,
+  const malformed = hash.includes("?") && parsed === null;
+  const selection = parsed ? {
+    roundId: parsed.roundId,
+    network: parsed.network,
+    contractId: parsed.contractId,
+  } : undefined;
+  const { data, loading, error, stale, refetch, snapshot, unavailable } =
+    useDashboardData(selection);
+  const scopeNetwork = parsed?.network ?? configuredNetwork;
+  const scopeContract = parsed?.contractId ?? configuredContract ?? "";
+  const [recent, setRecent] = useState<RecentRoundContext[]>(() =>
+    typeof window !== "undefined" ? readRecentRounds(window.localStorage, scopeNetwork, scopeContract) : [],
   );
 
-  async function onSnapshotFile(file: File | undefined): Promise<void> {
-    if (!file) return;
-    setImportError(null);
-    setImporting(true);
-    try {
-      setRecorded(await readDashboardSnapshotFile(file));
-    } catch (e) {
-      setImportError(
-        e instanceof DashboardSnapshotImportError
-          ? e
-          : new DashboardSnapshotImportError(
-              "invalid_json",
-              "Could not read the selected dashboard snapshot",
-            ),
-      );
-    } finally {
-      setImporting(false);
-    }
+  useEffect(() => {
+    setRecent(readRecentRounds(window.localStorage, scopeNetwork, scopeContract));
+  }, [scopeNetwork, scopeContract, hash]);
+
+  useEffect(() => {
+    if (!parsed || unavailable || !data) return;
+    if (data.meta.roundId !== parsed.roundId) return;
+    const section = parsed.section ?? "round-status";
+    const available: DashboardSection[] =
+      data.round.status === "Settled" || data.round.status === "Voided"
+        ? ["round-status", "keeper-status", "bidder-progress", "settlement"]
+        : ["round-status", "keeper-status", "bidder-progress"];
+    const safeSection = available.includes(section) ? section : "round-status";
+    const context: RecentRoundContext = {
+      roundId: parsed.roundId,
+      section: safeSection,
+      ...(parsed.focus ? { focus: parsed.focus } : {}),
+    };
+    setRecent(rememberRecentRound(window.localStorage, parsed.network, parsed.contractId, context));
+  }, [parsed, data, unavailable]);
+
+  useEffect(() => {
+    if (!parsed || !data || unavailable) return;
+    const section = parsed.section ?? "round-status";
+    const available = section !== "settlement" ||
+      data.round.status === "Settled" || data.round.status === "Voided";
+    const target = available
+      ? parsed.focus ?? section
+      : "round-status";
+    const element = document.getElementById(target);
+    if (element) element.focus();
+  }, [parsed, data, unavailable]);
+
+  function navigateSelection(selection: PublicRoundSelection) {
+    window.location.hash = serializeDashboardSelection(selection);
   }
 
-  const summary = useMemo(
-    () => live.data && !live.error && !inspecting
-        ? buildDashboardSummary(live.data, live.source, live.stale)
-        : null,
-    [live.data, live.error, live.source, live.stale, inspecting],
-  );
-  const summaryJson = useMemo(
-    () => summary ? serializeDashboardSummary(summary) : null,
-    [summary],
-  );
-  const summaryRef = useRef<DashboardSummary | null>(summary);
-  summaryRef.current = summary;
-
-  const downloadSummary = () => {
-    const current = summaryRef.current;
-    if (!current) return;
-    const json = serializeDashboardSummaryForDownload(
-      current,
-      dashboardSummaryKey(current),
-    );
-    if (!json) return;
-
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `sub-rosa-round-${current.round.id}-summary.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
+  function clearHistory() {
+    clearRecentRounds(window.localStorage, scopeNetwork, scopeContract);
+    setRecent([]);
+  }
 
   const transition = reduce
     ? { duration: 0 }
@@ -276,38 +254,29 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
           <span>Sub Rosa</span>
         </button>
         <div className="dashboard-nav-actions">
-          <input
-            ref={fileInputRef}
-            className="dashboard-file-input"
-            type="file"
-            accept=".json,application/json"
-            aria-label="Saved dashboard snapshot JSON file"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              void onSnapshotFile(file);
-            }}
-          />
-          {inspecting ? (
-            <button
-              type="button"
-              className="secondary-action compact"
-              onClick={() => {
-                setRecorded(null);
-                setImportError(null);
-              }}
-            >
-              Exit snapshot
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="secondary-action compact"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={importing}
-            >
-              {importing ? "Reading..." : "Inspect snapshot"}
-            </button>
+          {recent.length > 0 && (
+            <nav className="dashboard-recent-rounds" aria-label="Recent rounds">
+              {recent.map((item) => (
+                <button
+                  key={item.roundId}
+                  type="button"
+                  className="secondary-action compact"
+                  onClick={() => navigateSelection({
+                    roundId: item.roundId,
+                    network: scopeNetwork,
+                    contractId: scopeContract,
+                    section: item.section,
+                    ...(item.focus ? { focus: item.focus } : {}),
+                  })}
+                  aria-label={`Open recent round ${item.roundId}`}
+                >
+                  Round {item.roundId}
+                </button>
+              ))}
+              <button type="button" className="secondary-action compact" onClick={clearHistory}>
+                Clear history
+              </button>
+            </nav>
           )}
           <button
             type="button"
@@ -347,39 +316,41 @@ export function DashboardPage({ goHome }: { goHome: () => void }) {
         <StaleBanner fetchedAt={data.meta.fetchedAt} ageMs={live.ageMs} />
       ) : null}
 
-      {summary && summaryJson && (
-        <DashboardSummaryPreview
-          summary={summary}
-          json={summaryJson}
-          onDownload={downloadSummary}
+      {malformed ? (
+        <DashboardErrorState
+          error="Malformed dashboard link. Use a positive round ID, supported network, and contract."
+          onRetry={() => window.location.hash = "#/dashboard"}
         />
-      )}
-
-      {!data && error ? (
-        <DashboardErrorState error={error} retrying={loading} onRetry={refetch} />
-      ) : !data && loading ? (
+      ) : unavailable ? (
+        <DashboardEmptyState />
+      ) : loading && !data ? (
         <LoadingState />
       ) : !data ? (
         <DashboardEmptyState />
       ) : (
-        <>
-          {freshness && <FreshnessBreakdown freshness={freshness} />}
-          <motion.div
-            className="dashboard-grid"
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ...transition, delay: 0.1 }}
-          >
-            <div className="dashboard-column">
+        <motion.div
+          className="dashboard-grid"
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...transition, delay: 0.1 }}
+        >
+          <div className="dashboard-column">
+            <div id="round-status" tabIndex={-1}>
               <RoundStatusCard data={data} snapshot={snapshot!} />
+            </div>
+            <div id="settlement" tabIndex={-1}>
               <SettlementCard data={data} />
             </div>
-            <div className="dashboard-column">
+          </div>
+          <div className="dashboard-column">
+            <div id="keeper-status" tabIndex={-1}>
               <KeeperStatusCard data={data} snapshot={snapshot!} />
-              <BidderProgressCard key={inspecting ? "recorded" : "live"} data={data} />
             </div>
-          </motion.div>
-        </>
+            <div id="bidder-progress" tabIndex={-1}>
+              <BidderProgressCard data={data} />
+            </div>
+          </div>
+        </motion.div>
       )}
       </main>
     </div>
